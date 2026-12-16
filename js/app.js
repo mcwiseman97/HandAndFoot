@@ -55,6 +55,26 @@ function setRegion(id, html) {
   return true;
 }
 
+// A layer (sheet or overlay) keeps its outer shell while open, so its open animation
+// plays once; only the inner content is replaced on updates.
+function setLayer(id, layer) {
+  const el = document.getElementById(id);
+  if (!el) return false;
+  if (!layer) {
+    if (el.dataset.key) { el.innerHTML = ''; el.dataset.key = ''; regionCache.delete(id); }
+    return false;
+  }
+  if (el.dataset.key !== layer.key || !el.querySelector('[data-body]')) {
+    el.innerHTML = layer.shell;
+    el.dataset.key = layer.key;
+    regionCache.delete(id);
+  }
+  if (regionCache.get(id) === layer.inner) return false;
+  regionCache.set(id, layer.inner);
+  el.querySelector('[data-body]').innerHTML = layer.inner;
+  return true;
+}
+
 function cardHTML(c, { sel = false, fresh = false, small = false, data = true } = {}) {
   const r = E.rank(c);
   const s = E.suit(c);
@@ -253,7 +273,7 @@ function render() {
   else html = homeView();
   document.body.dataset.view = !S.user ? 'who' : S.route.name;
   setRegion('app', html);
-  setRegion('sheet', S.sheet ? sheetHTML(S.sheet) : '');
+  setLayer('sheet', S.sheet ? sheetLayer(S.sheet) : null);
   document.body.classList.toggle('has-sheet', !!S.sheet);
   renderOverlay();
 }
@@ -699,20 +719,30 @@ function dockHTML(g) {
 function renderOverlay() {
   const g = S.route.name === 'game' && S.user ? S.game : null;
   if (S.spin && S.spin.phase === 'spinning') return; // don't disturb a spinning wheel
-  let html = '';
+  let layer = null;
   if (g && !g.missing && mySeat(g) >= 0) {
     const me = mySeat(g);
     const showSpin = g.status === 'spinning' || (S.spin && S.spin.gameId === g.id && S.spin.round === g.round && S.spin.phase === 'result');
-    if (showSpin) html = spinOverlay(g, me);
-    else if ((g.status === 'roundEnd' || g.status === 'over') && S.dismissedRound[g.id] !== g.results.length) html = resultsOverlay(g);
+    if (showSpin) layer = overlayLayer(`spin:${g.id}:${g.round}`, 'spin-card', 'spin-title', spinOverlay(g, me));
+    else if ((g.status === 'roundEnd' || g.status === 'over') && S.dismissedRound[g.id] !== g.results.length) {
+      layer = overlayLayer(`res:${g.id}:${g.results.length}`, 'results-card', 'res-title', resultsOverlay(g));
+    }
   }
-  const changed = setRegion('overlay', html);
-  document.body.classList.toggle('has-overlay', !!html);
-  if (changed && html && g) {
+  const changed = setLayer('overlay', layer);
+  document.body.classList.toggle('has-overlay', !!layer);
+  if (changed && layer && g) {
     const v = g.spins && g.spins[mySeat(g)];
     const wheel = $('#overlay .wheel');
     if (wheel && v !== undefined) restOn(wheel, v);
   }
+}
+
+function overlayLayer(key, cls, labelledBy, inner) {
+  return {
+    key,
+    shell: `<div class="overlay-backdrop"></div><div class="overlay-card ${cls}" role="dialog" aria-modal="true" aria-labelledby="${labelledBy}" data-body></div>`,
+    inner,
+  };
 }
 
 function spinOverlay(g, me) {
@@ -741,15 +771,12 @@ function spinOverlay(g, me) {
         : `<button class="btn primary big wide" data-act="closeSpin">See my cards</button>`}`;
   }
   return `
-  <div class="overlay-backdrop"></div>
-  <div class="overlay-card spin-card" role="dialog" aria-modal="true" aria-labelledby="spin-title">
     <h2 id="spin-title">Round ${g.round + 1}: grab your cards</h2>
     <p class="muted">You need ${E.SPIN_TARGET}: an 11-card hand and an 11-card foot. Land on exactly ${E.SPIN_TARGET} for a +${E.SPIN_BONUS} bonus.</p>
     ${wheelSVG()}
     ${body}
     <ul class="spin-list">${others}</ul>
-    <button class="link center-link" data-act="goHome">Back to games</button>
-  </div>`;
+    <button class="link center-link" data-act="goHome">Back to games</button>`;
 }
 
 function resultsOverlay(g) {
@@ -761,8 +788,6 @@ function resultsOverlay(g) {
   const outName = res.out == null ? 'Nobody went out (the stock ran out).' : `${esc(displayName(g, res.out))} went out.`;
   const over = g.status === 'over';
   return `
-  <div class="overlay-backdrop"></div>
-  <div class="overlay-card results-card" role="dialog" aria-modal="true" aria-labelledby="res-title">
     <h2 id="res-title">${over ? esc(finalLine(g)) : `Round ${res.round + 1} complete`}</h2>
     <p class="muted">${outName}</p>
     <div class="table-wrap"><table class="score">
@@ -780,14 +805,13 @@ function resultsOverlay(g) {
     ${over
       ? `<button class="btn primary big wide" data-act="goHome">Back to games</button>`
       : `<button class="btn primary big wide" data-act="nextRound">Start round ${res.round + 2}</button>
-         <button class="btn ghost wide" data-act="closeResults">Look at the table</button>`}
-  </div>`;
+         <button class="btn ghost wide" data-act="closeResults">Look at the table</button>`}`;
 }
 
 // ---------------------------------------------------------------------------
 // Sheets (bottom drawers)
 // ---------------------------------------------------------------------------
-function sheetHTML(sh) {
+function sheetLayer(sh) {
   let inner = '';
   if (sh.type === 'pin') inner = pinSheet(sh);
   else if (sh.type === 'menu') inner = menuSheet();
@@ -795,7 +819,11 @@ function sheetHTML(sh) {
   else if (sh.type === 'meld') inner = meldSheet(sh);
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
-  return `<div class="sheet-backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true">${inner}</div>`;
+  return {
+    key: `${sh.type}:${sh.mode || ''}:${sh.profileId || ''}`,
+    shell: '<div class="sheet-backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true" data-body></div>',
+    inner,
+  };
 }
 
 function pinPad(sh) {
