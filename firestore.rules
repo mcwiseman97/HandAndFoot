@@ -1,0 +1,57 @@
+rules_version = '2';
+
+// Hand & Foot security rules.
+// - Anyone can see the list of player names (so the "Who's playing?" screen works before sign-in).
+// - Only players seated in a game can read or change it.
+// - Each player's hand and foot can only be read by that player.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function seated(gameId) {
+      return signedIn() && request.auth.uid in get(/databases/$(database)/documents/games/$(gameId)).data.players;
+    }
+    // For writes made in the same batch or transaction as the game doc itself.
+    function seatedAfter(gameId) {
+      return signedIn() && request.auth.uid in getAfter(/databases/$(database)/documents/games/$(gameId)).data.players;
+    }
+
+    match /profiles/{profileId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.auth.token.email == profileId + '@players.example.com'
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 24;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid;
+      allow delete: if false;
+    }
+
+    match /pushTokens/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /games/{gameId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.players;
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.players
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.players
+        && request.resource.data.players == resource.data.players;
+      allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
+
+      match /hands/{uid} {
+        allow read: if signedIn() && request.auth.uid == uid && seated(gameId);
+        allow write: if seatedAfter(gameId);
+      }
+
+      match /secret/{docId} {
+        allow read: if seated(gameId);
+        allow write: if seatedAfter(gameId);
+      }
+    }
+  }
+}
