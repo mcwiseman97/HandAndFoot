@@ -21,6 +21,8 @@ A clean, phone-first Hand & Foot card game for friends and family. Everyone play
 - **Practice vs computer.** Play a full game against Rook, a computer opponent, any time. Practice games stay on your device, work offline, and don't count toward your record.
 - **A real card table.** Printed-style cards (corner indices, court cards, jokers), a fanned hand, melds shown as little card spreads with Clean/Dirty ribbons, a hand-thrown discard pile, and cards that glide to where they're played.
 - **Table & cards settings.** Four felt colors, four card-back designs, fanned or grid hand, and sound effects (synthesized card snaps, book chimes, a wheel ratchet). Double-tap a card to select every card of that rank.
+- **History.** Head-to-head records against each person (or partner pairing) you play: wins and losses, point difference, average score, biggest win, and every game with its final score.
+- **Per-game themes.** Use the ⋯ button in a game to give that table its own felt and card back, or change your usual look for all games.
 - **Stats.** Win–loss record, win rate, average score, best round, books made and perfect grabs, plus a running-score chart on the final screen.
 - **Turn alerts (optional).** Push notifications when it's your turn, when a round starts, and when a round ends. These need the Blaze plan (see setup step 5).
 

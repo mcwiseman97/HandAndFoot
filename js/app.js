@@ -19,10 +19,36 @@ function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(S.settings)); } catch { /* ignore */ }
   applySettings();
 }
+const FELT_META = { bottle: '#0a2a20', navy: '#0b1629', oxblood: '#26090f', graphite: '#131718' };
+function currentGameId() { return S.route && S.route.name === 'game' ? S.route.id : null; }
+function themeFor(gid) {
+  const o = gid && S.settings.perGame && S.settings.perGame[gid];
+  return { felt: (o && o.felt) || S.settings.felt, back: (o && o.back) || S.settings.back };
+}
 function applySettings() {
-  document.body.dataset.felt = S.settings.felt;
-  document.body.dataset.back = S.settings.back;
+  const t = themeFor(currentGameId());
+  document.body.dataset.felt = t.felt;
+  document.body.dataset.back = t.back;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', FELT_META[t.felt] || FELT_META.bottle);
   setSoundEnabled(S.settings.sound);
+}
+// Change the felt or card back, for this game only or for every game.
+function setTheme(key, value, scope) {
+  const gid = currentGameId();
+  if (scope === 'game' && gid) {
+    S.settings.perGame = { ...(S.settings.perGame || {}) };
+    S.settings.perGame[gid] = { ...(S.settings.perGame[gid] || {}), [key]: value };
+  } else {
+    S.settings[key] = value;
+    if (gid && S.settings.perGame && S.settings.perGame[gid]) {
+      // "All games" from inside a game also clears this game's own override for that setting.
+      const o = { ...S.settings.perGame[gid] };
+      delete o[key];
+      S.settings.perGame = { ...S.settings.perGame, [gid]: o };
+    }
+  }
+  saveSettings();
 }
 export const FELTS = [
   { id: 'bottle', name: 'Bottle green' },
@@ -239,6 +265,7 @@ function parseRoute() {
 function openRoute() {
   S.route = parseRoute();
   S.sheet = null;
+  applySettings();
   const wantGame = S.user && S.route.name === 'game' ? S.route.id : null;
   if (!wantGame || (S.game && S.game.id !== wantGame)) closeGame();
   if (wantGame && !unsubGame) {
@@ -338,10 +365,20 @@ function showReaction(g) {
   if (!r) return;
   if (r.n <= S.seenReaction[g.id]) return;
   S.seenReaction[g.id] = r.n;
-  S.bubbles[r.s] = { e: r.e, until: Date.now() + 3200 };
+  floatReaction(r.e, displayName(g, r.s));
   sfx.pop();
   if (r.s !== mySeat(g) && navigator.vibrate) navigator.vibrate(20);
-  setTimeout(() => render(), 3300);
+}
+
+// A reaction floats over the screen (fixed, so it shows wherever you've scrolled).
+function floatReaction(emoji, who) {
+  const el = document.createElement('div');
+  el.className = 'react-float';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<span class="rf-emoji">${esc(emoji)}</span><span class="rf-who">${esc(who)}</span>`;
+  el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 60)}px`);
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2900);
 }
 
 const teamLabel = (g, ti) => g.teams[ti].seats.map((s) => displayName(g, s)).join(' & ');
@@ -549,13 +586,14 @@ function homeView() {
       : `<p class="empty">${done.length ? 'No games in progress.' : 'No games yet. Start one and invite your crew.'}</p>`
     : '<div class="spinner sm"></div>';
   const rec = record();
-  const finished = done.length ? `
+  const groups = historyGroups();
+  const finished = groups.length ? `
     <section class="panel">
-      <button class="panel-toggle" data-act="toggleFinished" aria-expanded="${S.showFinished}">
-        <h2>Finished games <span class="count">${done.length}</span></h2>
-        <span class="record">${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''} record</span>
-      </button>
-      ${S.showFinished ? `<div class="game-list">${done.map(gameRowHTML).join('')}</div>` : ''}
+      <div class="panel-head">
+        <h2>History</h2>
+        ${rec.w + rec.l + rec.t ? `<span class="record">${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''} overall</span>` : ''}
+      </div>
+      <div class="game-list">${groups.map(historyRowHTML).join('')}</div>
     </section>` : '';
   return `
   <header class="topbar">
@@ -592,6 +630,98 @@ function record() {
     else r.w++;
   }
   return r;
+}
+
+// ---------------------------------------------------------------------------
+// History: finished games grouped by who you played with
+// ---------------------------------------------------------------------------
+function matchupKey(g) {
+  const me = mySeat(g);
+  const ti = E.teamIndexOf(g, me);
+  const partners = g.teams[ti].seats.filter((s) => s !== me).map((s) => g.players[s]).sort();
+  const opps = g.teams.filter((_, i) => i !== ti).map((t) => t.seats.map((s) => g.players[s]).sort().join('+')).sort();
+  return `${g.practice ? 'P' : 'R'}|${partners.join('+')}|${opps.join('/')}`;
+}
+
+function matchupLabel(g) {
+  const me = mySeat(g);
+  const ti = E.teamIndexOf(g, me);
+  const partners = g.teams[ti].seats.filter((s) => s !== me).map((s) => firstName(nameOf(g, s)));
+  const opps = g.teams.filter((_, i) => i !== ti).map((t) => t.seats.map((s) => firstName(nameOf(g, s))).join(' & '));
+  return partners.length ? `You & ${partners.join(' & ')} vs ${opps.join(', ')}` : `vs ${opps.join(', ')}`;
+}
+
+function gameOutcome(g) {
+  const ti = E.teamIndexOf(g, mySeat(g));
+  const mine = g.totals[ti];
+  const best = Math.max(...g.totals.filter((_, i) => i !== ti));
+  const res = !g.winners || !g.winners.includes(ti) ? 'L' : g.winners.length > 1 ? 'T' : 'W';
+  return { res, mine, theirs: best, margin: mine - best };
+}
+
+function historyGroups() {
+  const map = new Map();
+  for (const g of S.games) {
+    if (g.status !== 'over' || !g.winners) continue;
+    const key = matchupKey(g);
+    if (!map.has(key)) map.set(key, { key, label: matchupLabel(g), practice: !!g.practice, games: [] });
+    map.get(key).games.push(g);
+  }
+  const groups = [...map.values()];
+  for (const grp of groups) {
+    grp.games.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const o = grp.games.map(gameOutcome);
+    grp.w = o.filter((x) => x.res === 'W').length;
+    grp.l = o.filter((x) => x.res === 'L').length;
+    grp.t = o.filter((x) => x.res === 'T').length;
+    grp.pointsFor = o.reduce((a, x) => a + x.mine, 0);
+    grp.pointsAgainst = o.reduce((a, x) => a + x.theirs, 0);
+    grp.bestWin = Math.max(0, ...o.map((x) => x.margin));
+    grp.last = grp.games[0].updatedAt || 0;
+  }
+  return groups.sort((a, b) => a.practice - b.practice || b.last - a.last);
+}
+
+function historyRowHTML(grp) {
+  const lead = grp.w > grp.l ? 'You lead' : grp.w < grp.l ? 'You trail' : 'Tied';
+  const date = new Date(grp.last).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `
+  <button class="game-row hist-row" data-act="history" data-id="${esc(grp.key)}">
+    <span class="gr-main">
+      <span class="gr-title">${esc(grp.label)}${grp.practice ? ' <span class="tag">Practice</span>' : ''}</span>
+      <span class="gr-sub">${grp.games.length} game${grp.games.length === 1 ? '' : 's'} · last ${date}</span>
+    </span>
+    <span class="h2h ${grp.w > grp.l ? 'up' : grp.w < grp.l ? 'down' : ''}"><b>${grp.w}–${grp.l}${grp.t ? `–${grp.t}` : ''}</b><small>${lead}</small></span>
+  </button>`;
+}
+
+function historySheet(sh) {
+  const grp = historyGroups().find((x) => x.key === sh.key);
+  if (!grp) return '<div class="sheet-grab"></div><p>No games yet.</p><button class="btn wide" data-act="closeSheet">Close</button>';
+  const n = (v) => Number(v).toLocaleString();
+  const rows = grp.games.map((g) => {
+    const o = gameOutcome(g);
+    const date = new Date(g.updatedAt || g.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return `
+    <button class="hist-game" data-act="openGame" data-id="${esc(g.id)}">
+      <span class="res res-${o.res}">${{ W: 'Won', L: 'Lost', T: 'Tie' }[o.res]}</span>
+      <span class="hg-main"><b>${n(o.mine)} – ${n(o.theirs)}</b><small>${date} · ${o.margin >= 0 ? '+' : '−'}${n(Math.abs(o.margin))}</small></span>
+      <span class="hg-rounds">${g.results.map((r) => { const ti = E.teamIndexOf(g, mySeat(g)); const mine = r.rows[ti].total; const top = Math.max(...r.rows.map((x) => x.total)); return `<i class="${mine === top ? 'w' : ''}" title="Round ${r.round + 1}"></i>`; }).join('')}</span>
+    </button>`;
+  }).join('');
+  const tile = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>${esc(grp.label)}</h2>
+    <div class="stats">
+      ${tile(`${grp.w}–${grp.l}${grp.t ? `–${grp.t}` : ''}`, 'Your wins–losses')}
+      ${tile(n(grp.pointsFor - grp.pointsAgainst), 'Point difference, all games')}
+      ${tile(n(Math.round(grp.pointsFor / grp.games.length)), 'Your average score')}
+      ${tile(grp.bestWin ? `+${n(grp.bestWin)}` : '—', 'Biggest win')}
+    </div>
+    <h3 class="sheet-sub">Games <span class="muted">(dots show rounds you won)</span></h3>
+    <div class="hist-list">${rows}</div>
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
 }
 
 function gameRowHTML(g) {
@@ -770,7 +900,7 @@ function gameView() {
       <span>${g.practice ? 'Practice · ' : ''}Go down: ${g.mins[g.round]} · ${g.stockCount ?? 0} in stock</span>
     </div>
     <button class="icon-btn sm" data-act="toggleReact" aria-label="Send a reaction" aria-expanded="${!!S.reactOpen}">😊</button>
-    <button class="icon-btn sm" data-act="rules" aria-label="House rules">?</button>
+    <button class="icon-btn sm" data-act="gameMenu" aria-label="Table options">⋯</button>
     <button class="pill" data-act="scores">Scores</button>
   </header>
   ${S.reactOpen ? `<div class="react-bar" role="toolbar" aria-label="Reactions">${E.REACTIONS.map((e) => `<button data-act="react" data-e="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>` : ''}`;
@@ -800,9 +930,7 @@ function seatChip(g, s) {
   let sub = '—';
   if (c) sub = c.inFoot ? `Foot · ${c.hand}` : `Hand · ${c.hand}`;
   if (g.status === 'spinning') sub = g.spins[s] === undefined ? 'Spinning…' : `Grabbed ${g.spins[s]}`;
-  const bubble = S.bubbles[s] && S.bubbles[s].until > Date.now() ? `<span class="bubble" aria-live="polite">${S.bubbles[s].e}</span>` : '';
   return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}" data-seat="${s}" style="--team:${SEAT_COLORS[team % 4]}">
-    ${bubble}
     <span class="seat-dot"></span>
     <span class="seat-name">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>
     <span class="seat-sub ${c && c.inFoot ? 'in-foot' : ''}">${esc(sub)}</span>
@@ -877,16 +1005,15 @@ function meldHTML(m, { target = false, dim = false, staged = false, changed = fa
   const wilds = m.cards.filter(E.isWild).length;
   const book = E.isBook(m);
   const clean = !wilds;
-  const sub = book ? `${clean ? 'Clean' : 'Dirty'} book` : `${m.cards.length} of 7${wilds ? ` · ${wilds} wild` : ''}`;
+  const sub = book ? `${clean ? 'Clean' : 'Dirty'} book` : `${m.cards.length} of 7`;
+  const wildLine = !book && wilds ? `<span class="meld-sub">${wilds} wild</span>` : '';
   const cls = ['meld', book ? (clean ? 'book clean' : 'book dirty') : '', target ? 'target' : '', dim ? 'dim' : '', staged ? 'staged' : '', changed ? 'changed' : ''].filter(Boolean).join(' ');
-  // Naturals first, wilds on top, like a real meld on the table; show the last 7.
-  const ordered = [...m.cards.filter((c) => !E.isWild(c)), ...m.cards.filter(E.isWild)];
-  const shown = ordered.slice(-7);
-  const extra = m.cards.length - shown.length;
-  const stack = shown.map((c, i) => cardHTML(c, { data: false, mini: true, style: `--i:${i}` })).join('');
-  return `<button class="${cls}" data-act="meld" data-id="${m.id}" aria-label="${E.rankName(m.r)}, ${m.cards.length} cards, ${sub}">
-    <span class="mini-stack" style="--n:${shown.length}">${stack}${extra ? `<span class="mini-more">+${extra}</span>` : ''}</span>
-    <span class="meld-meta"><span class="meld-r">${E.rankName(m.r)}</span><span class="meld-sub">${sub}</span></span>
+  // Show one card for the meld: its most recent natural card.
+  const naturals = m.cards.filter((c) => !E.isWild(c));
+  const face = naturals[naturals.length - 1] || m.cards[m.cards.length - 1];
+  return `<button class="${cls}" data-act="meld" data-id="${m.id}" aria-label="${E.rankName(m.r)}, ${m.cards.length} cards${wilds ? `, ${wilds} wild` : ''}, ${sub}">
+    <span class="top-card">${cardHTML(face, { data: false, mini: true })}<span class="count">${m.cards.length}</span></span>
+    <span class="meld-meta"><span class="meld-r">${E.rankName(m.r)}</span><span class="meld-sub">${sub}</span>${wildLine}</span>
     ${book ? `<span class="ribbon">${clean ? 'Clean' : 'Dirty'}</span>` : `<span class="meld-bar"><i style="width:${Math.min(100, (m.cards.length / 7) * 100)}%"></i></span>`}
     ${changed ? '<span class="meld-new">New</span>' : ''}
   </button>`;
@@ -1160,6 +1287,7 @@ function resultsOverlay(g) {
       <div class="trophy" aria-hidden="true">🏆</div>
       <h2 id="res-title">${esc(finalLine(g))}</h2>
       <p class="muted">${margin ? `Won by ${margin.toLocaleString()} points after 4 rounds.` : 'A tie after 4 rounds!'}</p>
+      ${(() => { const grp = historyGroups().find((x) => x.key === matchupKey(g)); return grp && grp.games.length > 1 ? `<button class="h2h-line" data-act="history" data-id="${esc(grp.key)}">Your record ${esc(grp.label)}: <b>${grp.w}–${grp.l}${grp.t ? `–${grp.t}` : ''}</b> over ${grp.games.length} games</button>` : ''; })()}
       ${scoreChart(g)}
       ${gameSummary(g)}
       <div class="details-list">${roundDetails(g)}</div>
@@ -1186,7 +1314,9 @@ function sheetLayer(sh) {
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
   else if (sh.type === 'rules') inner = rulesSheet();
-  else if (sh.type === 'settings') inner = settingsSheet();
+  else if (sh.type === 'settings') inner = settingsSheet(sh);
+  else if (sh.type === 'gameMenu') inner = gameMenuSheet();
+  else if (sh.type === 'history') inner = historySheet(sh);
   else if (sh.type === 'stats') inner = statsSheet();
   return {
     key: `${sh.type}:${sh.mode || ''}:${sh.profileId || ''}`,
@@ -1250,6 +1380,7 @@ function menuSheet() {
     ${!isStandalone() ? `<button class="menu-item" data-act="${S.installEvt ? 'install' : 'iosInstall'}">⤓ Add to Home Screen</button>` : ''}
     <button class="menu-item" data-act="settings">🂠 Table &amp; cards<small>Felt color, card backs, sound, hand layout</small></button>
     <button class="menu-item" data-act="stats">📈 Your stats</button>
+    <button class="menu-item" data-act="historyMenu">🏆 History<small>Head-to-head records against the people you play</small></button>
     <button class="menu-item" data-act="changePin">🔑 Change my PIN</button>
     <button class="menu-item" data-act="signOut">⇄ Switch player</button>
     ${isDemo() ? '<button class="menu-item danger" data-act="resetDemo">Reset demo data</button>' : ''}
@@ -1278,20 +1409,30 @@ function scoresSheet() {
     <button class="btn wide" data-act="closeSheet">Close</button>`;
 }
 
-function settingsSheet() {
+function settingsSheet(sh = {}) {
   const st = S.settings;
-  const sw = (list, cur, act, kind) => list.map((x) => `
-    <button class="swatch ${kind}-${x.id} ${cur === x.id ? 'on' : ''}" data-act="${act}" data-v="${x.id}" aria-pressed="${cur === x.id}">
+  const gid = currentGameId();
+  const scope = gid ? sh.scope || 'game' : 'all';
+  const cur = scope === 'game' ? themeFor(gid) : { felt: st.felt, back: st.back };
+  const hasOverride = gid && st.perGame && st.perGame[gid] && (st.perGame[gid].felt || st.perGame[gid].back);
+  const sw = (list, active, act, kind) => list.map((x) => `
+    <button class="swatch ${kind}-${x.id} ${active === x.id ? 'on' : ''}" data-act="${act}" data-v="${x.id}" aria-pressed="${active === x.id}">
       <span class="swatch-art">${kind === 'back' ? `<span class="pc back mini-back" data-back-preview="${x.id}"><span class="back-art"></span></span>` : ''}</span>
       <span class="swatch-name">${x.name}</span>
     </button>`).join('');
   return `
     <div class="sheet-grab"></div>
     <h2>Table &amp; cards</h2>
+    ${gid ? `
+    <div class="seg scope-seg" role="radiogroup" aria-label="Apply to">
+      <button class="${scope === 'game' ? 'on' : ''}" data-act="setScope" data-v="game" role="radio" aria-checked="${scope === 'game'}">This game</button>
+      <button class="${scope === 'all' ? 'on' : ''}" data-act="setScope" data-v="all" role="radio" aria-checked="${scope === 'all'}">All games</button>
+    </div>` : ''}
     <h3 class="sheet-sub">Felt</h3>
-    <div class="swatches">${sw(FELTS, st.felt, 'setFelt', 'felt')}</div>
+    <div class="swatches">${sw(FELTS, cur.felt, 'setFelt', 'felt')}</div>
     <h3 class="sheet-sub">Card backs</h3>
-    <div class="swatches">${sw(BACKS, st.back, 'setBack', 'back')}</div>
+    <div class="swatches">${sw(BACKS, cur.back, 'setBack', 'back')}</div>
+    ${scope === 'game' && hasOverride ? '<button class="link" data-act="resetGameTheme">Use my usual table for this game</button>' : ''}
     <h3 class="sheet-sub">Your hand</h3>
     <div class="seg" role="radiogroup">
       <button class="${st.layout === 'fan' ? 'on' : ''}" data-act="setLayout" data-v="fan" role="radio" aria-checked="${st.layout === 'fan'}">Fanned</button>
@@ -1302,6 +1443,18 @@ function settingsSheet() {
     </button>
     <p class="muted sm">Saved on this device. Tip: double-tap a card to select every card of that rank.</p>
     <button class="btn wide" data-act="closeSheet">Done</button>`;
+}
+
+function gameMenuSheet() {
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Table options</h2>
+    <button class="menu-item" data-act="tableTheme">🎨 Table &amp; cards<small>Felt and card backs for this game or all games, hand layout, sound</small></button>
+    <button class="menu-item" data-act="rules">📖 House rules</button>
+    <button class="menu-item toggle" data-act="toggleSound" role="switch" aria-checked="${S.settings.sound}">
+      <span>🔊 Sound effects</span><span class="switch ${S.settings.sound ? 'on' : ''}"><i></i></span>
+    </button>
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
 }
 
 function statsSheet() {
@@ -1526,10 +1679,25 @@ async function onClick(e) {
       render(); break;
     }
     case 'practice': startPractice(); break;
-    case 'settings': S.sheet = { type: 'settings' }; render(); break;
+    case 'settings': S.sheet = { type: 'settings', scope: 'all' }; render(); break;
     case 'stats': S.sheet = { type: 'stats' }; render(); break;
-    case 'setFelt': S.settings.felt = el.dataset.v; saveSettings(); render(); break;
-    case 'setBack': S.settings.back = el.dataset.v; saveSettings(); render(); break;
+    case 'setFelt': setTheme('felt', el.dataset.v, S.sheet && S.sheet.scope); render(); break;
+    case 'setBack': setTheme('back', el.dataset.v, S.sheet && S.sheet.scope); render(); break;
+    case 'setScope': if (S.sheet) S.sheet.scope = el.dataset.v; render(); break;
+    case 'resetGameTheme': {
+      const gid = currentGameId();
+      if (gid && S.settings.perGame) { const pg = { ...S.settings.perGame }; delete pg[gid]; S.settings.perGame = pg; saveSettings(); }
+      render(); break;
+    }
+    case 'history': S.sheet = { type: 'history', key: id }; render(); break;
+    case 'historyMenu': {
+      const grp = historyGroups()[0];
+      S.sheet = grp ? { type: 'history', key: grp.key } : null;
+      if (!grp) toast('Finish a game to start your history.');
+      render(); break;
+    }
+    case 'gameMenu': S.sheet = { type: 'gameMenu' }; render(); break;
+    case 'tableTheme': S.sheet = { type: 'settings', scope: 'game' }; render(); break;
     case 'setLayout': S.settings.layout = el.dataset.v; saveSettings(); render(); break;
     case 'toggleSound': S.settings.sound = !S.settings.sound; saveSettings(); if (S.settings.sound) sfx.book(); render(); break;
     case 'toggleReact': S.reactOpen = !S.reactOpen; render(); break;
