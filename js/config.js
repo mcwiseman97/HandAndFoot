@@ -1,19 +1,18 @@
-// Paste your Firebase web app config here (Firebase console → Project settings → Your apps → Web app).
-// While apiKey still says PASTE, the app runs in Demo mode: games are saved only in this browser,
-// which is handy for trying things out but won't sync between phones.
+// Firebase web app config for the HandAndFoot project.
+// These values identify the project; they aren't secrets. firestore.rules controls access.
+// Set apiKey back to 'PASTE_YOUR_API_KEY' to run in Demo mode (games saved on one device only).
 export const firebaseConfig = {
-  apiKey: 'PASTE_YOUR_API_KEY',
-  authDomain: 'your-project.firebaseapp.com',
-  projectId: 'your-project',
-  storageBucket: 'your-project.appspot.com',
-  messagingSenderId: '000000000000',
-  appId: '1:000000000000:web:0000000000000000',
+  apiKey: 'AIzaSyDhN91djaIfKW_x4GwOMg-Fcivqdo0_fmA',
+  authDomain: 'handandfoot-d76f4.firebaseapp.com',
+  projectId: 'handandfoot-d76f4',
+  storageBucket: 'handandfoot-d76f4.firebasestorage.app',
+  messagingSenderId: '848433023624',
+  appId: '1:848433023624:web:d5621ddb3bc8236f34ad3d',
 };
 
-// Firebase console → Project settings → Cloud Messaging → Web Push certificates → Key pair.
-export const vapidKey = 'PASTE_YOUR_VAPID_KEY';
+// Firebase console → Project settings → Cloud Messaging → Web Push certificates (public key).
+export const vapidKey = 'BBHurIl8fg3clir54wE8wwmV6JyObyaxM02VnuBMC7jGiUo1LmASYGw3obzc-5WDCFGgwy8XJw1Mhv1xfe0_KtU';
 
-// Change these if you like.
 export const appSettings = {
   title: 'Hand & Foot',
 };

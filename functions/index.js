@@ -11,7 +11,10 @@ initializeApp();
 const db = getFirestore();
 
 // The address of your GitHub Pages site, e.g. https://yourname.github.io/HandAndFoot/
-const APP_URL = defineString('APP_URL', { description: 'Public URL of the Hand & Foot site (ends with /)' });
+const APP_URL = defineString('APP_URL', {
+  description: 'Public URL of the Hand & Foot site (ends with /)',
+  default: 'https://mcwiseman97.github.io/HandAndFoot/',
+});
 
 const first = (name) => String(name || 'Someone').split(' ')[0];
 const others = (g, uid) => g.players.filter((u) => u !== uid).map((u) => first(g.names[u])).join(', ');
