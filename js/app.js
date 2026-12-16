@@ -30,6 +30,10 @@ const S = {
   installEvt: null,
   pushStatus: 'unknown',
   newGame: { size: 2, picks: [], mode: 'partners', partner: null, name: '' },
+  reactOpen: false,
+  bubbles: {}, // seat -> { e, until }
+  seenReaction: {}, // gameId -> reaction n already shown
+  showFinished: false,
 };
 let unsubGames = null, unsubGame = null, unsubHand = null, unsubProfiles = null;
 
@@ -75,11 +79,11 @@ function setLayer(id, layer) {
   return true;
 }
 
-function cardHTML(c, { sel = false, fresh = false, small = false, data = true } = {}) {
+function cardHTML(c, { sel = false, fresh = false, small = false, data = true, hint = false } = {}) {
   const r = E.rank(c);
   const s = E.suit(c);
   const joker = r === 'JK';
-  const cls = ['pc', E.isRed(c) ? 'red' : 'black', joker ? 'joker' : '', E.isWild(c) ? 'wild' : '', sel ? 'sel' : '', fresh ? 'fresh' : '', small ? 'sm' : ''].filter(Boolean).join(' ');
+  const cls = ['pc', E.isRed(c) ? 'red' : 'black', joker ? 'joker' : '', E.isWild(c) ? 'wild' : '', sel ? 'sel' : '', fresh ? 'fresh' : '', small ? 'sm' : '', hint ? 'hint' : ''].filter(Boolean).join(' ');
   const label = joker ? 'Joker' : `${r} of ${{ S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' }[s]}`;
   const inner = `<span class="pc-r">${joker ? 'JK' : r}</span><span class="pc-s">${E.GLYPH[s]}</span>`;
   if (!data) return `<span class="${cls}" role="img" aria-label="${label}">${inner}</span>`;
@@ -178,6 +182,7 @@ function openRoute() {
       const prev = S.game;
       S.game = g ? { ...g, id: g.id || wantGame } : { missing: true, id: wantGame };
       if (g && prev && !prev.missing) noticeChanges(prev, S.game);
+      else if (g) showReaction(S.game);
       render();
     });
     unsubHand = S.backend.watchHand(wantGame, S.user.uid, (h) => {
@@ -219,6 +224,79 @@ function noticeChanges(prev, g) {
     if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
     toast('Your turn', 'good');
   }
+  // A book was just finished: celebrate your team's, nod at the other team's.
+  const myTi = E.teamIndexOf(g, me);
+  g.teams.forEach((t, ti) => {
+    const before = new Map(((prev.teams[ti] || {}).melds || []).map((m) => [m.id, m]));
+    for (const m of t.melds) {
+      const b = before.get(m.id);
+      const wasBook = b ? E.isBook(b) : false;
+      if (E.isBook(m) && !wasBook && g.round === prev.round) {
+        const kind = E.isClean(m) ? 'clean' : 'dirty';
+        if (ti === myTi) { confetti({ count: kind === 'clean' ? 90 : 60, gold: kind === 'clean' }); toast(`${kind === 'clean' ? 'Clean' : 'Dirty'} book of ${E.rankName(m.r)}!`, 'good'); }
+        else toast(`${teamLabel(g, ti)} closed a ${kind} book of ${E.rankName(m.r)}`);
+      }
+    }
+  });
+  // Round or game finished.
+  if ((g.status === 'roundEnd' || g.status === 'over') && prev.status === 'playing') {
+    const res = g.results[g.results.length - 1];
+    const best = Math.max(...res.rows.map((r) => r.total));
+    const won = g.status === 'over' ? (g.winners || []).includes(myTi) : res.rows[myTi].total === best;
+    if (won) confetti({ count: g.status === 'over' ? 220 : 140, gold: true });
+  }
+  showReaction(g);
+}
+
+function showReaction(g) {
+  const r = g.reaction;
+  if (S.seenReaction[g.id] === undefined) { S.seenReaction[g.id] = r ? r.n : 0; return; }
+  if (!r) return;
+  if (r.n <= S.seenReaction[g.id]) return;
+  S.seenReaction[g.id] = r.n;
+  S.bubbles[r.s] = { e: r.e, until: Date.now() + 3200 };
+  if (r.s !== mySeat(g) && navigator.vibrate) navigator.vibrate(20);
+  setTimeout(() => render(), 3300);
+}
+
+const teamLabel = (g, ti) => g.teams[ti].seats.map((s) => displayName(g, s)).join(' & ');
+
+// Lightweight confetti on a temporary canvas.
+function confetti({ count = 100, gold = false } = {}) {
+  if (reducedMotion()) return;
+  const c = document.createElement('canvas');
+  c.className = 'confetti';
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+  document.body.appendChild(c);
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const colors = gold ? ['#e8b64c', '#f4cf74', '#fbf8f1', '#c4182f', '#6fd39a'] : ['#fbf8f1', '#6cc3f2', '#e8b64c', '#b79cff'];
+  const parts = Array.from({ length: count }, () => ({
+    x: innerWidth / 2 + (Math.random() - 0.5) * innerWidth * 0.3,
+    y: innerHeight * 0.35,
+    vx: (Math.random() - 0.5) * 11,
+    vy: -6 - Math.random() * 9,
+    r: Math.random() * Math.PI,
+    vr: (Math.random() - 0.5) * 0.3,
+    w: 6 + Math.random() * 6,
+    h: 8 + Math.random() * 8,
+    col: colors[Math.floor(Math.random() * colors.length)],
+  }));
+  const start = performance.now();
+  const step = (now) => {
+    const t = now - start;
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const p of parts) {
+      p.vy += 0.32; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+      ctx.globalAlpha = Math.max(0, 1 - t / 2200);
+      ctx.fillStyle = p.col; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    }
+    if (t < 2200) requestAnimationFrame(step); else c.remove();
+  };
+  requestAnimationFrame(step);
 }
 
 function onGames(list) {
@@ -325,11 +403,22 @@ function hueFor(id) {
 // Home
 // ---------------------------------------------------------------------------
 function homeView() {
+  const active = S.games.filter((g) => g.status !== 'over');
+  const done = S.games.filter((g) => g.status === 'over');
   const games = S.gamesLoaded
-    ? S.games.length
-      ? S.games.map(gameRowHTML).join('')
-      : '<p class="empty">No games yet. Start one and invite your crew.</p>'
+    ? active.length
+      ? active.map(gameRowHTML).join('')
+      : `<p class="empty">${done.length ? 'No games in progress.' : 'No games yet. Start one and invite your crew.'}</p>`
     : '<div class="spinner sm"></div>';
+  const rec = record();
+  const finished = done.length ? `
+    <section class="panel">
+      <button class="panel-toggle" data-act="toggleFinished" aria-expanded="${S.showFinished}">
+        <h2>Finished games <span class="count">${done.length}</span></h2>
+        <span class="record">${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''} record</span>
+      </button>
+      ${S.showFinished ? `<div class="game-list">${done.map(gameRowHTML).join('')}</div>` : ''}
+    </section>` : '';
   return `
   <header class="topbar">
     <div class="brand"><span class="brand-mark">♠</span> Hand &amp; Foot</div>
@@ -347,8 +436,21 @@ function homeView() {
       <h2>Your games</h2>
       <div class="game-list">${games}</div>
     </section>
+    ${finished}
     ${rulesHTML()}
   </main>`;
+}
+
+function record() {
+  const r = { w: 0, l: 0, t: 0 };
+  for (const g of S.games) {
+    if (g.status !== 'over' || !g.winners) continue;
+    const ti = E.teamIndexOf(g, mySeat(g));
+    if (!g.winners.includes(ti)) r.l++;
+    else if (g.winners.length > 1) r.t++;
+    else r.w++;
+  }
+  return r;
 }
 
 function gameRowHTML(g) {
@@ -421,10 +523,8 @@ function alertsCardHTML() {
   </div>`;
 }
 
-function rulesHTML() {
+function rulesList() {
   return `
-  <details class="rules">
-    <summary>House rules</summary>
     <ul>
       <li>11-card hand and 11-card foot each. One more deck than players, jokers in.</li>
       <li>Before each round, spin the wheel to “grab” your cards. Land on exactly 22 for +100.</li>
@@ -433,10 +533,14 @@ function rulesHTML() {
       <li>Melds start with at least 3 cards of one rank and must have more natural cards than wilds. Wilds are 2s and jokers, max 3 per meld. A meld becomes a book at 7 cards.</li>
       <li>Books can keep growing past 7, and you can start another meld of a rank you already have. Wilds can’t go on a clean book.</li>
       <li>3s can’t be melded. Black 3s count −10 and red 3s −300 if they’re left in your hand or foot.</li>
-      <li>To go out your team needs a book of 7s (clean or dirty), plus 2 clean books and 2 dirty books.</li>
+      <li>To go out your team needs a book of 7s (clean or dirty), plus 2 clean books and 2 dirty books. 7s books never count as one of the clean or dirty books.</li>
+      <li>To go out you must be in your foot and play every card, by melding or discarding your last one. Until your team has its books, keep at least 2 cards in your foot.</li>
       <li>Clean book 500, dirty book 300, going out +100. Card values: joker 50, ace and 2 20, 8 to king 10, 4 to 7 5. Cards left in hand or foot count against you.</li>
-    </ul>
-  </details>`;
+    </ul>`;
+}
+
+function rulesHTML() {
+  return `<details class="rules"><summary>House rules</summary>${rulesList()}</details>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -524,8 +628,11 @@ function gameView() {
       <strong>${g.status === 'over' ? 'Final scores' : `Round ${g.round + 1} of 4`}</strong>
       <span>Go down: ${g.mins[g.round]} · ${g.stockCount ?? 0} in stock</span>
     </div>
+    <button class="icon-btn sm" data-act="toggleReact" aria-label="Send a reaction" aria-expanded="${!!S.reactOpen}">😊</button>
+    <button class="icon-btn sm" data-act="rules" aria-label="House rules">?</button>
     <button class="pill" data-act="scores">Scores</button>
-  </header>`;
+  </header>
+  ${S.reactOpen ? `<div class="react-bar" role="toolbar" aria-label="Reactions">${E.REACTIONS.map((e) => `<button data-act="react" data-e="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>` : ''}`;
 
   const seats = `<div class="seats" style="grid-template-columns:repeat(${g.players.length}, minmax(0, 1fr))">${g.players.map((uid, s) => seatChip(g, s)).join('')}</div>`;
 
@@ -552,7 +659,9 @@ function seatChip(g, s) {
   let sub = '—';
   if (c) sub = c.inFoot ? `Foot · ${c.hand}` : `Hand · ${c.hand}`;
   if (g.status === 'spinning') sub = g.spins[s] === undefined ? 'Spinning…' : `Grabbed ${g.spins[s]}`;
+  const bubble = S.bubbles[s] && S.bubbles[s].until > Date.now() ? `<span class="bubble" aria-live="polite">${S.bubbles[s].e}</span>` : '';
   return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}" style="--team:${SEAT_COLORS[team % 4]}">
+    ${bubble}
     <span class="seat-dot"></span>
     <span class="seat-name">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>
     <span class="seat-sub ${c && c.inFoot ? 'in-foot' : ''}">${esc(sub)}</span>
@@ -569,9 +678,14 @@ function statusBanner(g) {
     return `<div class="banner">Waiting for ${esc(firstName(nameOf(g, g.turn)))}…${demoBtn}</div>`;
   }
   const team = g.teams[E.teamIndexOf(g, me)];
-  if (g.phase === 'draw') return `<div class="banner mine"><strong>Your turn.</strong> Draw 2, or select two matching cards and tap the pile.</div>`;
+  const lt = g.lastTurn;
+  const recap = g.phase === 'draw' && lt && lt.seat !== me && lt.lines && lt.lines.length
+    ? `<div class="recap"><b>${esc(firstName(nameOf(g, lt.seat)))}</b> ${esc(lt.lines.join(' · '))}</div>` : '';
+  const ready = E.requirements(team).met && S.hand && S.hand.inFoot;
+  if (g.phase === 'draw') return `<div class="banner mine">${recap}<strong>Your turn.</strong> Draw 2, or select two matching cards and tap the pile.</div>`;
+  if (ready) return `<div class="banner good"><strong>You can go out!</strong> Your team has all its books. Play or discard every card left in your foot to end the round.</div>`;
   if (!team.down) return `<div class="banner mine"><strong>Your turn.</strong> Lay down ${g.mins[g.round]}+ points to go down, or discard to end your turn.</div>`;
-  return `<div class="banner mine"><strong>Your turn.</strong> Tap cards, then a meld to add them. Discard one card to finish.</div>`;
+  return `<div class="banner mine"><strong>Your turn.</strong> Tap cards, then a meld to add them. Cards with a gold dot fit a meld you already have. Discard one card to finish.</div>`;
 }
 
 function tableHTML(g) {
@@ -606,16 +720,17 @@ function meldAccepts(m, sel) {
   try { E.checkMeld([...m.cards, ...sel], { isNew: false }); return true; } catch { return false; }
 }
 
-function meldHTML(m, { target = false, dim = false, staged = false } = {}) {
+function meldHTML(m, { target = false, dim = false, staged = false, changed = false } = {}) {
   const wilds = m.cards.filter(E.isWild).length;
   const book = E.isBook(m);
   const clean = !wilds;
   const sub = book ? `${clean ? 'Clean' : 'Dirty'} book${m.cards.length > 7 ? ` · ${m.cards.length}` : ''}` : `${m.cards.length}/7${wilds ? ` · ${wilds} wild` : ''}`;
-  const cls = ['meld', book ? (clean ? 'book clean' : 'book dirty') : '', target ? 'target' : '', dim ? 'dim' : '', staged ? 'staged' : ''].filter(Boolean).join(' ');
+  const cls = ['meld', book ? (clean ? 'book clean' : 'book dirty') : '', target ? 'target' : '', dim ? 'dim' : '', staged ? 'staged' : '', changed ? 'changed' : ''].filter(Boolean).join(' ');
   return `<button class="${cls}" data-act="meld" data-id="${m.id}" aria-label="${E.rankName(m.r)}, ${sub}">
     <span class="meld-top"><span class="meld-r">${m.r}</span><span class="meld-n">×${m.cards.length}</span></span>
     <span class="meld-sub">${sub}</span>
     ${book ? `<span class="meld-seal">${clean ? '★' : '●'}</span>` : ''}
+    ${changed ? '<span class="meld-new">New</span>' : ''}
     ${!book ? `<span class="meld-bar"><i style="width:${Math.min(100, (m.cards.length / 7) * 100)}%"></i></span>` : ''}
   </button>`;
 }
@@ -631,8 +746,10 @@ function teamHTML(g, ti, mine) {
   const sel = [...S.sel];
   const canAddHere = mine && myPlay && t.down && sel.length;
   const melds = [...t.melds].sort((a, b) => (E.isBook(b) - E.isBook(a)) || a.id - b.id);
+  const lt = g.lastTurn;
+  const changedIds = g.status === 'playing' && lt && lt.seat !== me && t.seats.includes(lt.seat) ? lt.melds || [] : [];
   const meldsHTML = melds.length
-    ? melds.map((m) => meldHTML(m, { target: canAddHere && meldAccepts(m, sel), dim: canAddHere && !meldAccepts(m, sel) })).join('')
+    ? melds.map((m) => meldHTML(m, { target: canAddHere && meldAccepts(m, sel), dim: canAddHere && !meldAccepts(m, sel), changed: changedIds.includes(m.id) })).join('')
     : `<p class="empty sm">${t.down ? 'No melds yet.' : 'Hasn’t gone down yet.'}</p>`;
   let staged = '';
   if (mine && g.status === 'playing' && g.turn === me && g.turnState.staged.length) {
@@ -657,7 +774,7 @@ function teamHTML(g, ti, mine) {
       <span class="pill quiet">${onTable} on table${g.totals[ti] ? ` · ${g.totals[ti]} total` : ''}</span>
     </header>
     <div class="reqs">
-      <span class="req ${req.sevens ? 'ok' : ''}">${req.sevens ? '✓' : '○'} 7s book</span>
+      <span class="req ${req.sevens ? 'ok' : ''}" title="Doesn’t count toward clean or dirty">${req.sevens ? '✓' : '○'} 7s book</span>
       <span class="req ${req.clean >= 2 ? 'ok' : ''}">Clean ${Math.min(req.clean, 2)}/2</span>
       <span class="req ${req.dirty >= 2 ? 'ok' : ''}">Dirty ${Math.min(req.dirty, 2)}/2</span>
       ${t.down ? '<span class="req ok down">Down</span>' : ''}
@@ -685,6 +802,9 @@ function dockHTML(g) {
   const where = h.inFoot ? 'Your foot' : 'Your hand';
   const footNote = h.inFoot ? '' : `<span class="foot-wait">${backHTML()} Foot · ${h.foot.length}</span>`;
   const handPts = cards.reduce((a, c) => a + E.penalty(c), 0);
+  const myTeam = g.teams[E.teamIndexOf(g, me)];
+  const hintOn = myTurn && g.phase === 'play' && myTeam.down;
+  const fits = (c) => hintOn && !E.isWild(c) && !E.isThree(c) && myTeam.melds.some((m) => m.r === E.rank(c) && meldAccepts(m, [c]));
 
   let actions = '';
   if (myTurn && g.phase === 'draw') {
@@ -708,7 +828,7 @@ function dockHTML(g) {
       ${sel.length ? `<button class="link" data-act="clearSel">Clear ${sel.length} selected (${selPts} pts)</button>` : `<span class="muted sm">−${handPts} if caught holding</span>`}
       ${footNote}
     </div>
-    <div class="hand" role="group" aria-label="${where}">${cards.map((c) => cardHTML(c, { sel: S.sel.has(c), fresh: S.fresh.has(c) })).join('') || '<span class="muted">No cards</span>'}</div>
+    <div class="hand" role="group" aria-label="${where}">${cards.map((c) => cardHTML(c, { sel: S.sel.has(c), fresh: S.fresh.has(c), hint: fits(c) })).join('') || '<span class="muted">No cards</span>'}</div>
     ${actions ? `<div class="dock-actions">${actions}</div>` : ''}
   </div>`;
 }
@@ -779,33 +899,88 @@ function spinOverlay(g, me) {
     <button class="link center-link" data-act="goHome">Back to games</button>`;
 }
 
-function resultsOverlay(g) {
-  const res = g.results[g.results.length - 1];
+function teamNameFor(g, ti) {
   const me = mySeat(g);
-  const teamName = (ti) => g.teams[ti].seats.map((s) => (s === me ? 'You' : firstName(nameOf(g, s)))).join(' & ');
-  const cols = g.teams.map((_, ti) => `<th style="--team:${SEAT_COLORS[ti % 4]}"><span class="seat-dot"></span>${esc(teamName(ti))}</th>`).join('');
-  const row = (label, key, neg = false) => `<tr><td>${label}</td>${res.rows.map((r) => `<td>${r[key] ? (neg ? `−${r[key]}` : r[key]) : '—'}</td>`).join('')}</tr>`;
-  const outName = res.out == null ? 'Nobody went out (the stock ran out).' : `${esc(displayName(g, res.out))} went out.`;
-  const over = g.status === 'over';
+  return g.teams[ti].seats.map((s) => (s === me ? 'You' : firstName(nameOf(g, s)))).join(' & ');
+}
+
+function teamHeads(g) {
+  return g.teams.map((_, ti) => `<th style="--team:${SEAT_COLORS[ti % 4]}"><span class="seat-dot"></span>${esc(teamNameFor(g, ti))}</th>`).join('');
+}
+
+// One round's line-by-line breakdown.
+function roundBreakdown(g, res, { withTotals = true } = {}) {
+  const n = (v) => Number(v).toLocaleString();
+  const row = (label, key, neg = false) => `<tr><td>${label}</td>${res.rows.map((r) => `<td>${r[key] ? (neg ? `−${n(r[key])}` : n(r[key])) : '—'}</td>`).join('')}</tr>`;
   return `
-    <h2 id="res-title">${over ? esc(finalLine(g)) : `Round ${res.round + 1} complete`}</h2>
-    <p class="muted">${outName}</p>
     <div class="table-wrap"><table class="score">
-      <thead><tr><th></th>${cols}</tr></thead>
+      <thead><tr><th></th>${teamHeads(g)}</tr></thead>
       <tbody>
-        <tr><td>Books</td>${res.rows.map((r) => `<td>${r.bookPts || '—'}<small>${r.clean} clean · ${r.dirty} dirty</small></td>`).join('')}</tr>
+        <tr><td>Books</td>${res.rows.map((r) => `<td>${r.bookPts ? n(r.bookPts) : '—'}<small>${r.clean} clean · ${r.dirty} dirty</small></td>`).join('')}</tr>
         ${row('Cards on table', 'cardPts')}
         ${row('Going out', 'out')}
         ${row('Perfect grab', 'spin')}
         ${row('Cards left', 'penalty', true)}
-        <tr class="sum"><td>Round ${res.round + 1}</td>${res.rows.map((r) => `<td>${r.total}</td>`).join('')}</tr>
-        <tr class="sum total"><td>Game total</td>${g.totals.map((t) => `<td>${t}</td>`).join('')}</tr>
+        <tr class="sum"><td>Round ${res.round + 1}</td>${res.rows.map((r) => `<td>${n(r.total)}</td>`).join('')}</tr>
+        ${withTotals ? `<tr class="sum total"><td>Game total</td>${g.totals.map((t) => `<td>${n(t)}</td>`).join('')}</tr>` : ''}
       </tbody>
-    </table></div>
-    ${over
-      ? `<button class="btn primary big wide" data-act="goHome">Back to games</button>`
-      : `<button class="btn primary big wide" data-act="nextRound">Start round ${res.round + 2}</button>
-         <button class="btn ghost wide" data-act="closeResults">Look at the table</button>`}`;
+    </table></div>`;
+}
+
+const outLine = (g, res) => (res.out == null ? 'Nobody went out (the stock ran out).' : `${esc(displayName(g, res.out))} went out.`);
+
+// Round-by-round summary: every round's total for each side, then the final tally.
+function gameSummary(g) {
+  const rows = g.results.map((res) => {
+    const best = Math.max(...res.rows.map((r) => r.total));
+    return `<tr><td>Round ${res.round + 1} <small>needed ${g.mins[res.round]}</small></td>${res.rows.map((r) => `<td class="${r.total === best ? 'lead' : ''}">${r.total.toLocaleString()}</td>`).join('')}</tr>`;
+  }).join('');
+  const top = Math.max(...g.totals);
+  return `
+    <div class="table-wrap"><table class="score summary">
+      <thead><tr><th></th>${teamHeads(g)}</tr></thead>
+      <tbody>
+        ${rows}
+        <tr class="sum total"><td>Final</td>${g.totals.map((t) => `<td class="${t === top ? 'lead' : ''}">${t.toLocaleString()}</td>`).join('')}</tr>
+      </tbody>
+    </table></div>`;
+}
+
+function roundDetails(g) {
+  return g.results.map((res) => `
+    <details class="round-detail">
+      <summary>Round ${res.round + 1} details <span class="muted">${outLine(g, res)}</span></summary>
+      ${roundBreakdown(g, res, { withTotals: false })}
+    </details>`).join('');
+}
+
+function rematchButton(g) {
+  if (g.status !== 'over') return '';
+  return g.rematch
+    ? `<button class="btn primary big wide" data-act="openGame" data-id="${esc(g.rematch)}">Join the rematch</button>`
+    : `<button class="btn primary big wide" data-act="rematch">Rematch</button>`;
+}
+
+function resultsOverlay(g) {
+  const res = g.results[g.results.length - 1];
+  if (g.status === 'over') {
+    const sorted = [...g.totals].sort((a, b) => b - a);
+    const margin = sorted.length > 1 ? sorted[0] - sorted[1] : 0;
+    return `
+      <div class="trophy" aria-hidden="true">🏆</div>
+      <h2 id="res-title">${esc(finalLine(g))}</h2>
+      <p class="muted">${margin ? `Won by ${margin.toLocaleString()} points after 4 rounds.` : 'A tie after 4 rounds!'}</p>
+      ${gameSummary(g)}
+      <div class="details-list">${roundDetails(g)}</div>
+      ${rematchButton(g)}
+      <button class="btn ghost wide" data-act="goHome">Back to games</button>`;
+  }
+  return `
+    <h2 id="res-title">Round ${res.round + 1} complete</h2>
+    <p class="muted">${outLine(g, res)}</p>
+    ${roundBreakdown(g, res)}
+    <button class="btn primary big wide" data-act="nextRound">Start round ${res.round + 2}</button>
+    <button class="btn ghost wide" data-act="closeResults">Look at the table</button>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -819,6 +994,7 @@ function sheetLayer(sh) {
   else if (sh.type === 'meld') inner = meldSheet(sh);
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
+  else if (sh.type === 'rules') inner = rulesSheet();
   return {
     key: `${sh.type}:${sh.mode || ''}:${sh.profileId || ''}`,
     shell: '<div class="sheet-backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true" data-body></div>',
@@ -887,23 +1063,31 @@ function menuSheet() {
 
 function scoresSheet() {
   const g = S.game;
-  const me = mySeat(g);
-  const teamName = (ti) => g.teams[ti].seats.map((s) => (s === me ? 'You' : firstName(nameOf(g, s)))).join(' & ');
-  const head = g.teams.map((_, ti) => `<th style="--team:${SEAT_COLORS[ti % 4]}"><span class="seat-dot"></span>${esc(teamName(ti))}</th>`).join('');
   const rows = [0, 1, 2, 3].map((r) => {
     const res = g.results.find((x) => x.round === r);
-    return `<tr class="${r === g.round && g.status !== 'over' ? 'current' : ''}"><td>Round ${r + 1} <small>(${g.mins[r]})</small></td>${g.teams.map((_, ti) => `<td>${res ? res.rows[ti].total : '—'}</td>`).join('')}</tr>`;
+    const best = res ? Math.max(...res.rows.map((x) => x.total)) : null;
+    return `<tr class="${r === g.round && g.status !== 'over' ? 'current' : ''}"><td>Round ${r + 1} <small>needed ${g.mins[r]}</small></td>${g.teams.map((_, ti) => `<td class="${res && res.rows[ti].total === best ? 'lead' : ''}">${res ? res.rows[ti].total.toLocaleString() : '—'}</td>`).join('')}</tr>`;
   }).join('');
   const canDelete = g.createdBy === S.user.uid;
   return `
     <div class="sheet-grab"></div>
     <h2>Scores</h2>
-    <div class="table-wrap"><table class="score">
-      <thead><tr><th></th>${head}</tr></thead>
-      <tbody>${rows}<tr class="sum total"><td>Total</td>${g.totals.map((t) => `<td>${t}</td>`).join('')}</tr></tbody>
+    <div class="table-wrap"><table class="score summary">
+      <thead><tr><th></th>${teamHeads(g)}</tr></thead>
+      <tbody>${rows}<tr class="sum total"><td>Total</td>${g.totals.map((t) => `<td>${t.toLocaleString()}</td>`).join('')}</tr></tbody>
     </table></div>
+    ${g.results.length ? `<div class="details-list">${roundDetails(g)}</div>` : ''}
     <p class="muted sm">Clean book 500 · Dirty book 300 · Going out 100 · Perfect grab 100</p>
+    ${rematchButton(g)}
     ${canDelete ? '<button class="btn ghost danger wide" data-act="deleteGame">Delete this game</button>' : ''}
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
+}
+
+function rulesSheet() {
+  return `
+    <div class="sheet-grab"></div>
+    <h2>House rules</h2>
+    <div class="rules-sheet">${rulesList()}</div>
     <button class="btn wide" data-act="closeSheet">Close</button>`;
 }
 
@@ -913,11 +1097,18 @@ function meldSheet(sh) {
   const m = sh.staged ? g.turnState.staged.find((x) => x.id === sh.id) : g.teams[ti] && g.teams[ti].melds.find((x) => x.id === sh.id);
   if (!m) return '<div class="sheet-grab"></div><p>That meld is gone.</p><button class="btn wide" data-act="closeSheet">Close</button>';
   const wilds = m.cards.filter(E.isWild).length;
+  // Quick add: your natural cards of this rank, if this meld is yours to add to right now.
+  const me = mySeat(g);
+  const myTi = E.teamIndexOf(g, me);
+  const myPlay = g.status === 'playing' && g.turn === me && g.phase === 'play';
+  const mineNow = myPlay && (sh.staged || (ti === myTi && g.teams[myTi].down));
+  const matches = mineNow && S.hand ? S.hand.hand.filter((c) => !E.isWild(c) && E.rank(c) === m.r) : [];
   return `
     <div class="sheet-grab"></div>
     <h2>${E.rankName(m.r)} <span class="muted">· ${m.cards.length} cards</span></h2>
     <p class="muted">${E.isBook(m) ? `${E.isClean(m) ? 'Clean' : 'Dirty'} book.` : `${7 - m.cards.length} more to make a book.`} ${wilds} of ${E.MAX_WILDS} wilds used · ${E.meldPoints(m.cards)} pts</p>
     <div class="meld-cards">${m.cards.map((c) => cardHTML(c, { data: false, small: true })).join('')}</div>
+    ${matches.length ? `<button class="btn primary wide" data-act="quickAdd" data-id="${m.id}">Add your ${matches.length} ${matches.length === 1 ? E.rankName(m.r).replace(/s$/, '') : E.rankName(m.r)}</button>` : ''}
     <button class="btn wide" data-act="closeSheet">Close</button>`;
 }
 
@@ -1043,6 +1234,43 @@ async function onClick(e) {
       const c = [...S.sel][0];
       if (await act({ type: 'discard', card: c })) S.sel.clear();
       render(); break;
+    }
+    case 'toggleReact': S.reactOpen = !S.reactOpen; render(); break;
+    case 'react': {
+      S.reactOpen = false;
+      render();
+      act({ type: 'react', emoji: el.dataset.e }, { quiet: true });
+      break;
+    }
+    case 'rules': S.sheet = { type: 'rules' }; render(); break;
+    case 'toggleFinished': S.showFinished = !S.showFinished; render(); break;
+    case 'quickAdd': {
+      const m = Number(id);
+      const sheetMeld = S.sheet;
+      const ti = E.teamIndexOf(g, mySeat(g));
+      const pool = sheetMeld && sheetMeld.staged ? g.turnState.staged : g.teams[ti].melds;
+      const meld = pool.find((x) => x.id === m);
+      const cards = meld ? S.hand.hand.filter((c) => !E.isWild(c) && E.rank(c) === meld.r) : [];
+      S.sheet = null;
+      if (cards.length && await act({ type: 'meld', cards, target: m })) S.sel.clear();
+      render(); break;
+    }
+    case 'rematch': {
+      const old = g;
+      el.disabled = true;
+      try {
+        const newId = await S.backend.createGame({ players: old.players, names: old.names, mode: old.mode });
+        await S.backend.act(old.id, { type: 'setRematch', id: newId });
+        await new Promise((r) => setTimeout(r, 400));
+        const winner = (S.game && S.game.rematch) || newId;
+        if (winner !== newId) await S.backend.deleteGame(newId).catch(() => {});
+        S.sheet = null;
+        go(`#/g/${winner}`);
+      } catch (err) {
+        toast(friendly(err), 'error');
+        el.disabled = false;
+      }
+      break;
     }
     case 'cancelPickup': if (await act({ type: 'cancelPickup' })) S.sel.clear(); render(); break;
     case 'spin': doSpin(); break;

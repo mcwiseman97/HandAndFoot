@@ -196,9 +196,13 @@ test('requirements: 7s book plus 2 clean and 2 dirty', () => {
   assert.equal(E.requirements(team).met, true);
   const noSevens = { melds: [book(2, 'K'), book(3, 'Q'), book(4, 'J', true), book(5, '9', true)] };
   assert.equal(E.requirements(noSevens).met, false);
-  // a dirty 7s book plus a clean 7s book: the clean one can count as a clean book
+  // 7s books never count toward the clean/dirty books, even a second one
   const twoSevens = { melds: [book(1, '7', true), book(2, '7'), book(3, 'Q'), book(4, 'J', true), book(5, '9', true)] };
-  assert.equal(E.requirements(twoSevens).met, true);
+  const r = E.requirements(twoSevens);
+  assert.equal(r.clean, 1);
+  assert.equal(r.met, false);
+  const enough = { melds: [book(1, '7', true), book(2, '7'), book(3, 'Q'), book(6, 'K'), book(4, 'J', true), book(5, '9', true)] };
+  assert.equal(E.requirements(enough).met, true);
 });
 
 test('going out scores books, cards, bonus, spin bonus and penalties', () => {
@@ -227,6 +231,35 @@ test('going out scores books, cards, bonus, spin bonus and penalties', () => {
   const n = E.apply(r, 1, { type: 'nextRound' }).state;
   assert.equal(n.g.round, 1);
   assert.equal(n.g.status, 'spinning');
+});
+
+test('the last turn records which melds changed and what happened', () => {
+  let st = startGame(2);
+  st.g.phase = 'play';
+  st.g.teams[0].down = true;
+  st.g.teams[0].melds = [{ id: 70, r: 'K', cards: ['K-S-1', 'K-H-2', 'K-D-3'] }];
+  setHand(st, 0, ['K-C-4', '9-S-5', '9-H-6', '9-D-7', '4-S-8']);
+  st = E.apply(st, 0, { type: 'meld', cards: ['K-C-4'], target: 70 }).state;
+  st = E.apply(st, 0, { type: 'meld', cards: ['9-S-5', '9-H-6', '9-D-7'] }).state;
+  st = E.apply(st, 0, { type: 'discard', card: '4-S-8' }).state;
+  assert.equal(st.g.lastTurn.seat, 0);
+  assert.equal(st.g.lastTurn.melds.length, 2);
+  assert.ok(st.g.lastTurn.lines.some((l) => /discarded/.test(l)));
+  assert.deepEqual(st.g.turnState.touched, []);
+});
+
+test('reactions and rematch links', () => {
+  let st = startGame(2);
+  const before = st.g.updatedAt;
+  st = E.apply(st, 1, { type: 'react', emoji: '🔥' }).state;
+  assert.deepEqual([st.g.reaction.s, st.g.reaction.e, st.g.reaction.n], [1, '🔥', 1]);
+  assert.throws(() => E.apply(st, 1, { type: 'react', emoji: 'x' }), /isn’t available/);
+  assert.throws(() => E.apply(st, 0, { type: 'setRematch', id: 'abc' }), /isn’t over/);
+  st.g.status = 'over';
+  st = E.apply(st, 0, { type: 'setRematch', id: 'abc' }).state;
+  st = E.apply(st, 1, { type: 'setRematch', id: 'zzz' }).state;
+  assert.equal(st.g.rematch, 'abc');
+  void before;
 });
 
 test('empty stock ends the round', () => {

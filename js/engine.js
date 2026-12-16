@@ -94,23 +94,15 @@ export function checkMeld(cards, { isNew = true } = {}) {
   return r;
 }
 
-// Team requirements to go out: one book of 7s, plus 2 clean and 2 dirty books
-// (the 7s book doesn't double-count toward the clean/dirty books).
+// Team requirements to go out: a book of 7s (clean or dirty), plus 2 clean and 2 dirty books.
+// 7s books never count toward the clean/dirty books, however many you have.
 export function requirements(team) {
   const books = (team.melds || []).filter(isBook);
-  const sevens = books.filter((m) => m.r === '7');
-  const tally = (list) => ({ clean: list.filter(isClean).length, dirty: list.filter((m) => !isClean(m)).length });
-  if (!sevens.length) {
-    const t = tally(books);
-    return { sevens: false, clean: t.clean, dirty: t.dirty, met: false };
-  }
-  let best = null;
-  for (const s of sevens) {
-    const t = tally(books.filter((m) => m !== s));
-    const score = Math.min(t.clean, 2) + Math.min(t.dirty, 2);
-    if (!best || score > best.score) best = { ...t, score };
-  }
-  return { sevens: true, clean: best.clean, dirty: best.dirty, met: best.clean >= 2 && best.dirty >= 2 };
+  const sevens = books.some((m) => m.r === '7');
+  const others = books.filter((m) => m.r !== '7');
+  const clean = others.filter(isClean).length;
+  const dirty = others.length - clean;
+  return { sevens, clean, dirty, met: sevens && clean >= 2 && dirty >= 2 };
 }
 
 // ---------- game setup ----------
@@ -135,7 +127,7 @@ export function createGame({ id, name, players, names, createdBy, mode = 'partne
   };
 }
 
-const emptyTurnState = () => ({ staged: [], pickup: null });
+const emptyTurnState = () => ({ staged: [], pickup: null, touched: [], lines: [] });
 
 export const teamIndexOf = (g, seat) => g.teams.findIndex((t) => t.seats.includes(seat));
 export const seatOf = (g, uid) => g.players.indexOf(uid);
@@ -164,13 +156,24 @@ export function apply(state, seat, action, rng = defaultRng) {
   if (ctx.endRound !== undefined) scoreRound(s, ctx.endRound);
   g.stockCount = s.stock ? s.stock.length : g.stockCount;
   g.seq = (g.seq || 0) + 1;
-  g.updatedAt = Date.now();
+  if (!ctx.quiet) g.updatedAt = Date.now();
   return { state: s, touched: { hands: [...ctx.touchedHands], stock: ctx.stock, tally: ctx.tally } };
 }
 
 function log(g, s, t) {
   g.log = [...(g.log || []), { s, t }].slice(-14);
+  if (s != null && g.status === 'playing' && s === g.turn && g.turnState) {
+    g.turnState.lines = [...(g.turnState.lines || []), t];
+  }
 }
+
+function touch(g, id) {
+  if (!g.turnState) return;
+  const t = g.turnState.touched || [];
+  if (!t.includes(id)) g.turnState.touched = [...t, id];
+}
+
+export const REACTIONS = ['👍', '👏', '😂', '😮', '😬', '😤', '🔥', '🙏'];
 
 function myHand(ctx) {
   const h = ctx.s.hands[ctx.seat];
@@ -212,6 +215,7 @@ function deal(ctx) {
   g.turn = g.round % n;
   g.phase = 'draw';
   g.turnState = emptyTurnState();
+  g.lastTurn = null;
   g.status = 'playing';
   log(g, null, `Round ${g.round + 1} dealt. You need ${minFor(g)} points to go down.`);
 }
@@ -242,6 +246,7 @@ function afterPlay(ctx, { discarded = false } = {}) {
 }
 
 function nextTurn(g) {
+  g.lastTurn = { seat: g.turn, melds: g.turnState.touched || [], lines: g.turnState.lines || [] };
   g.turn = (g.turn + 1) % g.players.length;
   g.phase = 'draw';
   g.turnState = emptyTurnState();
@@ -305,6 +310,7 @@ const ACTIONS = {
     h.hand.push(...rest);
     const team = g.teams[teamIndexOf(g, ctx.seat)];
     const meld = { id: g.nextMeldId++, r: rank(top), cards: [top, ...naturals] };
+    touch(g, meld.id);
     if (team.down) team.melds.push(meld);
     else {
       g.turnState.staged.push({ ...meld, locked: true });
@@ -329,6 +335,7 @@ const ACTIONS = {
     h.hand.push(...p.naturals);
     g.pile.push(...p.taken);
     g.turnState.pickup = null;
+    g.turnState.touched = [];
     g.phase = 'draw';
     log(g, ctx.seat, 'put the pile back');
   },
@@ -352,6 +359,7 @@ const ACTIONS = {
       checkMeld([...m.cards, ...cards], { isNew: false });
       takeFromHand(h, cards);
       m.cards = [...m.cards, ...cards];
+      touch(g, m.id);
       msg = `added ${cards.length} to the ${rankName(m.r)}`;
       if (!wasBook && isBook(m)) msg += ` and closed a ${isClean(m) ? 'clean' : 'dirty'} book`;
     } else {
@@ -359,6 +367,7 @@ const ACTIONS = {
       takeFromHand(h, cards);
       const m = { id: g.nextMeldId++, r, cards: [...cards] };
       pool.push(m);
+      touch(g, m.id);
       msg = `started a meld of ${rankName(r)}`;
       if (isBook(m)) msg += ` (a ${isClean(m) ? 'clean' : 'dirty'} book)`;
     }
@@ -396,6 +405,20 @@ const ACTIONS = {
     if (res !== 'out') nextTurn(g);
   },
 
+  react(ctx, { emoji }) {
+    const g = ctx.s.g;
+    if (!REACTIONS.includes(emoji)) fail('That reaction isn’t available.');
+    g.reaction = { s: ctx.seat, e: emoji, n: ((g.reaction && g.reaction.n) || 0) + 1 };
+    ctx.quiet = true;
+  },
+
+  setRematch(ctx, { id }) {
+    const g = ctx.s.g;
+    if (g.status !== 'over') fail('The game isn’t over yet.');
+    if (!g.rematch) g.rematch = String(id);
+    ctx.quiet = true;
+  },
+
   nextRound(ctx) {
     const g = ctx.s.g;
     if (g.status !== 'roundEnd') fail('The round isn’t over yet.');
@@ -406,6 +429,7 @@ const ACTIONS = {
     g.counts = {};
     g.turnState = emptyTurnState();
     g.teams.forEach((t) => { t.melds = []; t.down = false; });
+    g.lastTurn = null;
     log(g, null, `Round ${g.round + 1}: spin the wheel to grab your cards.`);
   },
 };

@@ -13,7 +13,12 @@ A clean, phone-first Hand & Foot card game for friends and family. Everyone play
 - **Requirement tracker.** Each team shows its progress on the 7s book, 2 clean books and 2 dirty books it needs before going out.
 - **Scoring and four rounds.** After each round you get a breakdown: books, cards on the table, going out, the perfect-grab bonus and cards left in hand. Running totals carry across all 4 rounds.
 - **Installable app.** It works offline as an app shell, has its own home screen icon, and shows a badge with the number of games waiting on you.
-- **Turn alerts.** Push notifications when it's your turn, when a round starts, and when a round ends.
+- **See what changed.** When it's your turn, a recap shows what the other player just did, and the melds they touched are tagged **New**.
+- **Helpful hints.** Cards that fit a meld you already have get a gold dot. Tap one of your melds to add all your matching cards at once. A banner tells you when you're able to go out.
+- **Celebrations and reactions.** Confetti when you finish a book or win, plus quick emoji reactions (👍 😂 🔥 …) that pop up on the sender's seat.
+- **End-of-game summary.** Every round's score for each side, the final totals, an expandable breakdown of each round, and a one-tap **Rematch**.
+- **Your record.** Finished games are kept in their own list on the home screen, along with your win–loss record.
+- **Turn alerts (optional).** Push notifications when it's your turn, when a round starts, and when a round ends. These need the Blaze plan (see setup step 5).
 
 ## House rules (built in)
 
@@ -22,7 +27,8 @@ A clean, phone-first Hand & Foot card game for friends and family. Everyone play
 - On your turn, draw 2 from the stock, or pick up the top 7 cards of the pile with two natural cards that match the top card. You can't pick up a wild or a 3.
 - Melds start with at least 3 cards of one rank, and must have more natural cards than wilds. Wilds are 2s and jokers, max 3 per meld. A meld becomes a book at 7 cards.
 - 3s can't be melded. Black 3s count −10 and red 3s −300 if they're left in your hand or foot.
-- To go out your team needs a book of 7s (clean or dirty), plus 2 clean books and 2 dirty books.
+- To go out your team needs a book of 7s (clean or dirty), plus 2 clean books and 2 dirty books. 7s books never count as one of the clean or dirty books.
+- To go out you must be in your foot and play every card (meld them, or discard your last one). Until your team has its books, you must keep at least 2 cards in your foot.
 - Clean book 500, dirty book 300, going out +100, perfect grab +100. Card values: joker 50, ace and 2 20, 8 to king 10, 4 to 7 5. Cards left in hand or foot count against you.
 
 You can change the numbers at the top of `js/engine.js` (for example `SPIN_BONUS`, `MINS`, `SPIN_VALUES`).
