@@ -5,6 +5,37 @@ const pushEnabled = CONFIG.pushEnabled !== false;
 import { esc, friendly, validPin, cleanName } from './util.js';
 import { createDemoBackend } from './backend-demo.js';
 import { wheelSVG, spinTo, restOn } from './wheel.js';
+import { createPracticeBackend, isPracticeId } from './backend-practice.js';
+import { planTurn, BOT_UID } from './bot.js';
+import { sfx, setSoundEnabled, unlockAudio } from './sound.js';
+
+// Player settings kept on this device.
+const SETTINGS_KEY = 'hf-settings';
+const DEFAULT_SETTINGS = { felt: 'bottle', back: 'garnet', sound: true, layout: 'fan' };
+function loadSettings() {
+  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(S.settings)); } catch { /* ignore */ }
+  applySettings();
+}
+function applySettings() {
+  document.body.dataset.felt = S.settings.felt;
+  document.body.dataset.back = S.settings.back;
+  setSoundEnabled(S.settings.sound);
+}
+export const FELTS = [
+  { id: 'bottle', name: 'Bottle green' },
+  { id: 'navy', name: 'Midnight' },
+  { id: 'oxblood', name: 'Oxblood' },
+  { id: 'graphite', name: 'Graphite' },
+];
+export const BACKS = [
+  { id: 'garnet', name: 'Garnet' },
+  { id: 'cobalt', name: 'Cobalt' },
+  { id: 'brass', name: 'Brass' },
+  { id: 'forest', name: 'Forest' },
+];
 
 // ---------------------------------------------------------------------------
 // State
@@ -34,8 +65,17 @@ const S = {
   bubbles: {}, // seat -> { e, until }
   seenReaction: {}, // gameId -> reaction n already shown
   showFinished: false,
+  settings: null,
+  practice: null,
+  remoteGames: [],
+  practiceGames: [],
+  botBusy: {},
+  lastTap: null,
 };
-let unsubGames = null, unsubGame = null, unsubHand = null, unsubProfiles = null;
+S.settings = loadSettings();
+// Which backend owns a game: practice games live on this device.
+const B = (id) => (isPracticeId(id) ? S.practice : S.backend);
+let unsubGames = null, unsubGame = null, unsubHand = null, unsubProfiles = null, unsubPractice = null;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const SEAT_COLORS = ['#e8b64c', '#6cc3f2', '#f28b82', '#b79cff'];
@@ -79,18 +119,36 @@ function setLayer(id, layer) {
   return true;
 }
 
-function cardHTML(c, { sel = false, fresh = false, small = false, data = true, hint = false } = {}) {
+const COURT = { K: '♚', Q: '♛', J: '♞' };
+const SUIT_NAME = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
+
+// A playing card. `fid` tags it for move animations; `mini` is the tiny version used in melds.
+function cardHTML(c, { sel = false, fresh = false, small = false, data = true, hint = false, mini = false, fid = true, style = '' } = {}) {
   const r = E.rank(c);
   const s = E.suit(c);
   const joker = r === 'JK';
-  const cls = ['pc', E.isRed(c) ? 'red' : 'black', joker ? 'joker' : '', E.isWild(c) ? 'wild' : '', sel ? 'sel' : '', fresh ? 'fresh' : '', small ? 'sm' : '', hint ? 'hint' : ''].filter(Boolean).join(' ');
-  const label = joker ? 'Joker' : `${r} of ${{ S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' }[s]}`;
-  const inner = `<span class="pc-r">${joker ? 'JK' : r}</span><span class="pc-s">${E.GLYPH[s]}</span>`;
-  if (!data) return `<span class="${cls}" role="img" aria-label="${label}">${inner}</span>`;
-  return `<button class="${cls}" data-act="card" data-card="${c}" aria-pressed="${sel}" aria-label="${label}">${inner}</button>`;
+  const court = !!COURT[r];
+  const cls = ['pc', E.isRed(c) ? 'red' : 'black', joker ? 'joker' : '', court ? 'court' : '', r === 'A' ? 'ace' : '', E.isWild(c) ? 'wild' : '',
+    sel ? 'sel' : '', fresh ? 'fresh' : '', small ? 'sm' : '', mini ? 'mini' : '', hint ? 'hint' : ''].filter(Boolean).join(' ');
+  const label = joker ? 'Joker' : `${{ A: 'Ace', K: 'King', Q: 'Queen', J: 'Jack' }[r] || r} of ${SUIT_NAME[s]}`;
+  const g = E.GLYPH[s];
+  const idx = joker ? '<span class="ix tl"><b>J</b><b>O</b><b>K</b><b>E</b><b>R</b></span>' : `<span class="ix tl"><b>${r}</b><i>${g}</i></span>`;
+  let center = '';
+  if (!mini) {
+    if (joker) center = '<span class="ctr jk"><span class="jk-star">★</span><span class="jk-cap">♛</span></span>';
+    else if (court) center = `<span class="ctr crt"><span class="crt-frame"><span class="crt-glyph">${COURT[r]}</span><span class="crt-suit">${g}</span></span></span>`;
+    else if (r === 'A') center = `<span class="ctr ace-pip">${g}</span>`;
+    else center = `<span class="ctr pip">${g}</span>`;
+  }
+  const br = mini || joker ? '' : `<span class="ix br"><b>${r}</b><i>${g}</i></span>`;
+  const fidAttr = fid ? ` data-fid="${c}"` : '';
+  const st = style ? ` style="${style}"` : '';
+  const inner = `${idx}${center}${br}`;
+  if (!data) return `<span class="${cls}"${fidAttr}${st} role="img" aria-label="${label}">${inner}</span>`;
+  return `<button class="${cls}"${fidAttr}${st} data-act="card" data-card="${c}" aria-pressed="${sel}" aria-label="${label}${E.isWild(c) ? ', wild' : ''}">${inner}</button>`;
 }
 
-const backHTML = () => '<span class="pc back" aria-hidden="true"></span>';
+const backHTML = (extra = '') => `<span class="pc back ${extra}" aria-hidden="true"><span class="back-art"></span></span>`;
 
 function toast(msg, kind = 'info') {
   const el = $('#toast');
@@ -123,6 +181,9 @@ async function boot() {
   }
   await S.backend.init();
   document.body.classList.toggle('demo', isDemo());
+  applySettings();
+  S.practice = createPracticeBackend(() => S.user);
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
 
   unsubProfiles = S.backend.watchProfiles((list) => { S.profiles = list; S.profilesLoaded = true; render(); });
   S.backend.onAuth((user) => {
@@ -131,8 +192,12 @@ async function boot() {
     S.authReady = true;
     if (changed) {
       if (unsubGames) unsubGames();
-      S.games = []; S.gamesLoaded = false;
-      if (user) unsubGames = S.backend.watchMyGames(user.uid, onGames);
+      if (unsubPractice) unsubPractice();
+      S.games = []; S.remoteGames = []; S.practiceGames = []; S.gamesLoaded = false;
+      if (user) {
+        unsubGames = S.backend.watchMyGames(user.uid, (list) => { S.remoteGames = list; S.gamesLoaded = true; onGames(); });
+        unsubPractice = S.practice.watchMyGames(user.uid, (list) => { S.practiceGames = list; onGames(); });
+      }
       openRoute();
       refreshPush();
     }
@@ -178,20 +243,22 @@ function openRoute() {
   if (!wantGame || (S.game && S.game.id !== wantGame)) closeGame();
   if (wantGame && !unsubGame) {
     S.sel.clear();
-    unsubGame = S.backend.watchGame(wantGame, (g) => {
+    unsubGame = B(wantGame).watchGame(wantGame, (g) => {
       const prev = S.game;
       S.game = g ? { ...g, id: g.id || wantGame } : { missing: true, id: wantGame };
       if (g && prev && !prev.missing) noticeChanges(prev, S.game);
       else if (g) showReaction(S.game);
       render();
+      if (g && isPracticeId(wantGame)) driveBot(wantGame);
     });
-    unsubHand = S.backend.watchHand(wantGame, S.user.uid, (h) => {
+    unsubHand = B(wantGame).watchHand(wantGame, S.user.uid, (h) => {
       if (h && S.hand) {
         const before = new Set([...S.hand.hand]);
         const added = h.hand.filter((c) => !before.has(c));
         if (added.length && added.length <= 8 && h.inFoot === S.hand.inFoot) S.fresh = new Set(added);
         else if (h.inFoot !== S.hand.inFoot) S.fresh = new Set();
       }
+      S.animateHand = !!S.hand; // don't deal-in the hand when a game first opens
       S.hand = h;
       for (const c of [...S.sel]) if (!h || !h.hand.includes(c)) S.sel.delete(c);
       render();
@@ -218,11 +285,28 @@ function mySeat(g = S.game) { return g && S.user ? g.players.indexOf(S.user.uid)
 const nameOf = (g, seat) => (g.names && g.names[g.players[seat]]) || 'Player';
 const displayName = (g, seat) => (seat === mySeat(g) ? 'You' : firstName(nameOf(g, seat)));
 
+function soundFor(line) {
+  if (/went out/.test(line)) return null;
+  if (/closed a/.test(line)) return null; // book chime handles it
+  if (/discarded/.test(line)) return 'card';
+  if (/drew|picked up/.test(line)) return 'draw';
+  if (/meld|added|went down/.test(line)) return 'meld';
+  return null;
+}
+
 function noticeChanges(prev, g) {
   const me = mySeat(g);
+  // Sounds for whatever just happened at the table.
+  if (g.seq !== prev.seq && g.round === prev.round) {
+    const newLines = (g.log || []).slice(Math.max(0, (g.log || []).length - Math.max(1, (g.seq || 0) - (prev.seq || 0))));
+    const kinds = [...new Set(newLines.map((l) => soundFor(l.t)).filter(Boolean))];
+    kinds.slice(0, 2).forEach((k, i) => setTimeout(() => sfx[k](), i * 160));
+  }
+  if (g.status === 'playing' && prev.status === 'spinning') setTimeout(() => sfx.shuffle(), 150);
   if (g.status === 'playing' && g.turn === me && (prev.turn !== me || prev.status !== 'playing')) {
     if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
     toast('Your turn', 'good');
+    setTimeout(() => sfx.turn(), 250);
   }
   // A book was just finished: celebrate your team's, nod at the other team's.
   const myTi = E.teamIndexOf(g, me);
@@ -233,7 +317,7 @@ function noticeChanges(prev, g) {
       const wasBook = b ? E.isBook(b) : false;
       if (E.isBook(m) && !wasBook && g.round === prev.round) {
         const kind = E.isClean(m) ? 'clean' : 'dirty';
-        if (ti === myTi) { confetti({ count: kind === 'clean' ? 90 : 60, gold: kind === 'clean' }); toast(`${kind === 'clean' ? 'Clean' : 'Dirty'} book of ${E.rankName(m.r)}!`, 'good'); }
+        if (ti === myTi) { confetti({ count: kind === 'clean' ? 90 : 60, gold: kind === 'clean' }); sfx.book(); toast(`${kind === 'clean' ? 'Clean' : 'Dirty'} book of ${E.rankName(m.r)}!`, 'good'); }
         else toast(`${teamLabel(g, ti)} closed a ${kind} book of ${E.rankName(m.r)}`);
       }
     }
@@ -243,7 +327,7 @@ function noticeChanges(prev, g) {
     const res = g.results[g.results.length - 1];
     const best = Math.max(...res.rows.map((r) => r.total));
     const won = g.status === 'over' ? (g.winners || []).includes(myTi) : res.rows[myTi].total === best;
-    if (won) confetti({ count: g.status === 'over' ? 220 : 140, gold: true });
+    if (won) { confetti({ count: g.status === 'over' ? 220 : 140, gold: true }); sfx.win(); }
   }
   showReaction(g);
 }
@@ -255,6 +339,7 @@ function showReaction(g) {
   if (r.n <= S.seenReaction[g.id]) return;
   S.seenReaction[g.id] = r.n;
   S.bubbles[r.s] = { e: r.e, until: Date.now() + 3200 };
+  sfx.pop();
   if (r.s !== mySeat(g) && navigator.vibrate) navigator.vibrate(20);
   setTimeout(() => render(), 3300);
 }
@@ -299,18 +384,18 @@ function confetti({ count = 100, gold = false } = {}) {
   requestAnimationFrame(step);
 }
 
-function onGames(list) {
+function onGames() {
   const prev = new Map(S.games.map((g) => [g.id, g]));
-  S.games = list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  S.gamesLoaded = true;
+  S.games = [...S.remoteGames, ...S.practiceGames].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   for (const g of S.games) {
     const p = prev.get(g.id);
     const me = mySeat(g);
-    if (p && S.route.name !== 'game' && isMyMove(g) && !isMyMove(p)) {
+    if (p && S.route.name !== 'game' && !g.practice && isMyMove(g) && !isMyMove(p)) {
       toast(g.status === 'spinning' ? `Time to spin in ${gameTitle(g)}` : `Your turn in ${gameTitle(g)}`, 'good');
     }
     void me;
   }
+  for (const g of S.practiceGames) driveBot(g.id);
   updateBadge();
   render();
 }
@@ -339,6 +424,56 @@ function gameTitle(g) {
 // ---------------------------------------------------------------------------
 // Top-level render
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Card movement animations: cards glide from where they were to where they are now.
+// ---------------------------------------------------------------------------
+function captureRects() {
+  const m = new Map();
+  document.querySelectorAll('#app [data-fid]').forEach((el) => m.set(el.dataset.fid, el.getBoundingClientRect()));
+  return m;
+}
+
+function playMoves(before) {
+  if (reducedMotion() || !before.size || !Element.prototype.animate) return;
+  const g = S.game;
+  const stock = document.querySelector('#app .stock .stock-top');
+  const stockR = stock && stock.getBoundingClientRect();
+  const last = (g.log || [])[g.log.length - 1];
+  const actorSeat = last && last.s != null ? last.s : g.turn;
+  const actorEl = document.querySelector(`#app .seat[data-seat="${actorSeat}"]`);
+  const actorR = actorEl && actorEl.getBoundingClientRect();
+  const els = [...document.querySelectorAll('#app [data-fid]')];
+  const fresh = els.filter((el) => !before.has(el.dataset.fid));
+  const dealing = fresh.filter((el) => el.closest('.hand')).length > 8;
+  let k = 0;
+  for (const el of els) {
+    const now = el.getBoundingClientRect();
+    const was = before.get(el.dataset.fid);
+    let from = null;
+    let delay = 0;
+    if (was) {
+      if (Math.abs(was.left - now.left) < 1 && Math.abs(was.top - now.top) < 1) continue;
+      from = was;
+    } else if (el.closest('.hand')) {
+      if (!S.animateHand || !stockR) continue;
+      from = stockR;
+      delay = (k++) * (dealing ? 55 : 110);
+    } else if (actorR && fresh.length < 12) {
+      from = actorR;
+    }
+    if (!from || !now.width) continue;
+    const dx = from.left + from.width / 2 - (now.left + now.width / 2);
+    const dy = from.top + from.height / 2 - (now.top + now.height / 2);
+    const sc = Math.max(0.35, Math.min(2.4, from.width / now.width));
+    try {
+      el.animate(
+        [{ translate: `${dx}px ${dy}px`, scale: `${sc}`, opacity: was ? 1 : 0.2 }, { translate: '0px 0px', scale: '1', opacity: 1 }],
+        { duration: was ? 420 : 520, delay, easing: 'cubic-bezier(.22,.9,.24,1)', fill: 'backwards' },
+      );
+    } catch { /* older browsers: skip */ }
+  }
+}
+
 function render() {
   if (!S.backend || !S.authReady) {
     setRegion('app', `<div class="center-screen"><div class="spinner" aria-label="Loading"></div></div>`);
@@ -350,7 +485,10 @@ function render() {
   else if (S.route.name === 'game') html = gameView();
   else html = homeView();
   document.body.dataset.view = !S.user ? 'who' : S.route.name;
+  const animate = S.route.name === 'game' && S.game && !S.game.missing;
+  const before = animate && regionCache.get('app') !== html ? captureRects() : null;
   setRegion('app', html);
+  if (before) playMoves(before);
   setLayer('sheet', S.sheet ? sheetLayer(S.sheet) : null);
   document.body.classList.toggle('has-sheet', !!S.sheet);
   renderOverlay();
@@ -431,7 +569,10 @@ function homeView() {
     ${isDemo() ? demoNote() : ''}
     ${installCardHTML()}
     ${alertsCardHTML()}
-    <button class="btn primary big wide" data-act="goNew">New game</button>
+    <div class="cta-row">
+      <button class="btn primary big" data-act="goNew">New game</button>
+      <button class="btn big practice-btn" data-act="practice"><span aria-hidden="true">♜</span> Practice vs computer</button>
+    </div>
     <section class="panel">
       <h2>Your games</h2>
       <div class="game-list">${games}</div>
@@ -444,7 +585,7 @@ function homeView() {
 function record() {
   const r = { w: 0, l: 0, t: 0 };
   for (const g of S.games) {
-    if (g.status !== 'over' || !g.winners) continue;
+    if (g.status !== 'over' || !g.winners || g.practice) continue;
     const ti = E.teamIndexOf(g, mySeat(g));
     if (!g.winners.includes(ti)) r.l++;
     else if (g.winners.length > 1) r.t++;
@@ -465,7 +606,7 @@ function gameRowHTML(g) {
   } else if (g.status === 'roundEnd') status = `Round ${g.round + 1} finished`;
   else status = finalLine(g);
   const date = new Date(g.updatedAt || g.createdAt || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const style = g.mode === 'partners' ? 'Partners' : `${g.players.length} players`;
+  const style = g.practice ? 'Practice' : g.mode === 'partners' ? 'Partners' : `${g.players.length} players`;
   return `
   <button class="game-row ${cls}" data-act="openGame" data-id="${esc(g.id)}">
     <span class="gr-main">
@@ -626,7 +767,7 @@ function gameView() {
     <button class="icon-btn" data-act="goHome" aria-label="Back to games">${chevron()}</button>
     <div class="gbar-title">
       <strong>${g.status === 'over' ? 'Final scores' : `Round ${g.round + 1} of 4`}</strong>
-      <span>Go down: ${g.mins[g.round]} · ${g.stockCount ?? 0} in stock</span>
+      <span>${g.practice ? 'Practice · ' : ''}Go down: ${g.mins[g.round]} · ${g.stockCount ?? 0} in stock</span>
     </div>
     <button class="icon-btn sm" data-act="toggleReact" aria-label="Send a reaction" aria-expanded="${!!S.reactOpen}">😊</button>
     <button class="icon-btn sm" data-act="rules" aria-label="House rules">?</button>
@@ -660,7 +801,7 @@ function seatChip(g, s) {
   if (c) sub = c.inFoot ? `Foot · ${c.hand}` : `Hand · ${c.hand}`;
   if (g.status === 'spinning') sub = g.spins[s] === undefined ? 'Spinning…' : `Grabbed ${g.spins[s]}`;
   const bubble = S.bubbles[s] && S.bubbles[s].until > Date.now() ? `<span class="bubble" aria-live="polite">${S.bubbles[s].e}</span>` : '';
-  return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}" style="--team:${SEAT_COLORS[team % 4]}">
+  return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}" data-seat="${s}" style="--team:${SEAT_COLORS[team % 4]}">
     ${bubble}
     <span class="seat-dot"></span>
     <span class="seat-name">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>
@@ -674,7 +815,7 @@ function statusBanner(g) {
   if (g.status === 'roundEnd') return `<div class="banner">Round ${g.round + 1} is over. <button class="link" data-act="showRound">See scores</button></div>`;
   if (g.status === 'over') return `<div class="banner good">${esc(finalLine(g))} <button class="link" data-act="showRound">See scores</button></div>`;
   if (g.turn !== me) {
-    const demoBtn = isDemo() ? ` <button class="link" data-act="demoSwitch" data-id="${esc(g.players[g.turn])}">Play as ${esc(firstName(nameOf(g, g.turn)))}</button>` : '';
+    const demoBtn = isDemo() && !g.practice ? ` <button class="link" data-act="demoSwitch" data-id="${esc(g.players[g.turn])}">Play as ${esc(firstName(nameOf(g, g.turn)))}</button>` : '';
     return `<div class="banner">Waiting for ${esc(firstName(nameOf(g, g.turn)))}…${demoBtn}</div>`;
   }
   const team = g.teams[E.teamIndexOf(g, me)];
@@ -688,20 +829,32 @@ function statusBanner(g) {
   return `<div class="banner mine"><strong>Your turn.</strong> Tap cards, then a meld to add them. Cards with a gold dot fit a meld you already have. Discard one card to finish.</div>`;
 }
 
+// Small deterministic jitter so the discard pile looks hand-thrown.
+function jitter(c, n = 1) {
+  let h = 0;
+  for (const ch of c) h = (h * 33 + ch.charCodeAt(0)) % 9973;
+  return ((h % 1000) / 1000 - 0.5) * n;
+}
+
 function tableHTML(g) {
   const me = mySeat(g);
   const myDraw = g.status === 'playing' && g.turn === me && g.phase === 'draw';
   const top = g.pile.length ? g.pile[g.pile.length - 1] : null;
   const pickReady = myDraw && top && canPickup(g, top);
+  const depth = Math.min(6, Math.ceil((g.stockCount || 0) / 20));
+  const stockLayers = Array.from({ length: depth }, (_, i) => `<span class="stock-layer" style="--i:${i}"></span>`).join('');
+  const shown = g.pile.slice(-3);
+  const pileCards = shown.map((c, i) => cardHTML(c, { data: false, style: `--rot:${jitter(c, 16).toFixed(1)}deg;--dx:${jitter(c + 'x', 8).toFixed(1)}px;--z:${i}`, fid: i === shown.length - 1 })).join('');
+  const frozen = top && (E.isWild(top) || E.isThree(top));
   return `
   <section class="table">
-    <button class="stack stock ${myDraw ? 'ready' : ''}" data-act="draw" ${myDraw ? '' : 'disabled'} aria-label="Draw 2 from the stock">
-      <span class="stack-cards">${backHTML()}</span>
+    <button class="stack stock ${myDraw ? 'ready' : ''}" data-act="draw" ${myDraw ? '' : 'disabled'} aria-label="Draw 2 from the stock, ${g.stockCount ?? 0} left">
+      <span class="stack-cards">${stockLayers}${backHTML('stock-top')}</span>
       <span class="stack-label">${myDraw ? 'Draw 2' : `${g.stockCount ?? 0} left`}</span>
     </button>
-    <button class="stack pile ${pickReady ? 'ready' : ''}" data-act="pile" aria-label="Discard pile, ${g.pile.length} cards">
-      <span class="stack-cards">${top ? cardHTML(top, { data: false }) : '<span class="pc empty"></span>'}</span>
-      <span class="stack-label">${pickReady ? 'Pick up' : `Pile · ${g.pile.length}`}</span>
+    <button class="stack pile ${pickReady ? 'ready' : ''} ${frozen ? 'frozen' : ''}" data-act="pile" aria-label="Discard pile, ${g.pile.length} cards${top ? `, ${E.face(top)} on top` : ''}">
+      <span class="stack-cards pile-cards">${pileCards || '<span class="pc empty"></span>'}</span>
+      <span class="stack-label">${pickReady ? 'Pick up' : frozen ? `Frozen · ${g.pile.length}` : `Pile · ${g.pile.length}`}</span>
     </button>
   </section>`;
 }
@@ -724,14 +877,18 @@ function meldHTML(m, { target = false, dim = false, staged = false, changed = fa
   const wilds = m.cards.filter(E.isWild).length;
   const book = E.isBook(m);
   const clean = !wilds;
-  const sub = book ? `${clean ? 'Clean' : 'Dirty'} book${m.cards.length > 7 ? ` · ${m.cards.length}` : ''}` : `${m.cards.length}/7${wilds ? ` · ${wilds} wild` : ''}`;
+  const sub = book ? `${clean ? 'Clean' : 'Dirty'} book` : `${m.cards.length} of 7${wilds ? ` · ${wilds} wild` : ''}`;
   const cls = ['meld', book ? (clean ? 'book clean' : 'book dirty') : '', target ? 'target' : '', dim ? 'dim' : '', staged ? 'staged' : '', changed ? 'changed' : ''].filter(Boolean).join(' ');
-  return `<button class="${cls}" data-act="meld" data-id="${m.id}" aria-label="${E.rankName(m.r)}, ${sub}">
-    <span class="meld-top"><span class="meld-r">${m.r}</span><span class="meld-n">×${m.cards.length}</span></span>
-    <span class="meld-sub">${sub}</span>
-    ${book ? `<span class="meld-seal">${clean ? '★' : '●'}</span>` : ''}
+  // Naturals first, wilds on top, like a real meld on the table; show the last 7.
+  const ordered = [...m.cards.filter((c) => !E.isWild(c)), ...m.cards.filter(E.isWild)];
+  const shown = ordered.slice(-7);
+  const extra = m.cards.length - shown.length;
+  const stack = shown.map((c, i) => cardHTML(c, { data: false, mini: true, style: `--i:${i}` })).join('');
+  return `<button class="${cls}" data-act="meld" data-id="${m.id}" aria-label="${E.rankName(m.r)}, ${m.cards.length} cards, ${sub}">
+    <span class="mini-stack" style="--n:${shown.length}">${stack}${extra ? `<span class="mini-more">+${extra}</span>` : ''}</span>
+    <span class="meld-meta"><span class="meld-r">${E.rankName(m.r)}</span><span class="meld-sub">${sub}</span></span>
+    ${book ? `<span class="ribbon">${clean ? 'Clean' : 'Dirty'}</span>` : `<span class="meld-bar"><i style="width:${Math.min(100, (m.cards.length / 7) * 100)}%"></i></span>`}
     ${changed ? '<span class="meld-new">New</span>' : ''}
-    ${!book ? `<span class="meld-bar"><i style="width:${Math.min(100, (m.cards.length / 7) * 100)}%"></i></span>` : ''}
   </button>`;
 }
 
@@ -792,6 +949,39 @@ function logHTML(g) {
   return `<section class="log"><h3>Recent</h3><ol>${items}</ol></section>`;
 }
 
+// The hand, fanned like real cards (or a tidy grid, from settings).
+function handHTML(cards, where, fits) {
+  if (!cards.length) return '<div class="hand"><span class="muted">No cards</span></div>';
+  const opts = (c) => ({ sel: S.sel.has(c), fresh: S.fresh.has(c), hint: fits(c) });
+  if (S.settings.layout === 'grid') {
+    return `<div class="hand grid" role="group" aria-label="${where}">${cards.map((c) => cardHTML(c, opts(c))).join('')}</div>`;
+  }
+  const full = Math.min(window.innerWidth || 375, 640) - 32;
+  const cw = Math.max(52, Math.min(66, full / 6.2));
+  const margin = cw * 0.22; // room for the outer cards' tilt
+  const avail = full - margin * 2;
+  const minStep = 20;
+  const perRow = Math.max(1, Math.floor((avail - cw) / minStep) + 1);
+  const rows = Math.ceil(cards.length / perRow);
+  const per = Math.ceil(cards.length / rows);
+  const rowH = cw * 1.42 + 14;
+  let html = '';
+  for (let r = 0; r < rows; r++) {
+    const row = cards.slice(r * per, (r + 1) * per);
+    const n = row.length;
+    const step = n > 1 ? Math.min(cw * 0.7, (avail - cw) / (n - 1)) : 0;
+    const width = cw + step * (n - 1);
+    const x0 = margin + (avail - width) / 2;
+    const spread = Math.min(2.2, 22 / Math.max(n, 1));
+    row.forEach((c, i) => {
+      const k = n > 1 ? (i - (n - 1) / 2) / ((n - 1) / 2) : 0;
+      const style = `--x:${(x0 + i * step).toFixed(1)}px;--y:${(r * rowH + k * k * 9).toFixed(1)}px;--r:${((i - (n - 1) / 2) * spread).toFixed(2)}deg;--cw:${cw.toFixed(1)}px;z-index:${r * 40 + i + 1}`;
+      html += cardHTML(c, { ...opts(c), style });
+    });
+  }
+  return `<div class="hand fan" role="group" aria-label="${where}" style="height:${(rows * rowH + 16).toFixed(0)}px">${html}</div>`;
+}
+
 function dockHTML(g) {
   const me = mySeat(g);
   const h = S.hand;
@@ -825,10 +1015,10 @@ function dockHTML(g) {
   <div class="dock">
     <div class="dock-head">
       <strong>${where} · ${cards.length}</strong>
-      ${sel.length ? `<button class="link" data-act="clearSel">Clear ${sel.length} selected (${selPts} pts)</button>` : `<span class="muted sm">−${handPts} if caught holding</span>`}
+      ${sel.length ? `<button class="link" data-act="clearSel">Clear ${sel.length} · ${selPts} pts</button>` : `<span class="muted sm">−${handPts} if caught</span>`}
       ${footNote}
     </div>
-    <div class="hand" role="group" aria-label="${where}">${cards.map((c) => cardHTML(c, { sel: S.sel.has(c), fresh: S.fresh.has(c), hint: fits(c) })).join('') || '<span class="muted">No cards</span>'}</div>
+    ${handHTML(cards, where, fits)}
     ${actions ? `<div class="dock-actions">${actions}</div>` : ''}
   </div>`;
 }
@@ -970,6 +1160,7 @@ function resultsOverlay(g) {
       <div class="trophy" aria-hidden="true">🏆</div>
       <h2 id="res-title">${esc(finalLine(g))}</h2>
       <p class="muted">${margin ? `Won by ${margin.toLocaleString()} points after 4 rounds.` : 'A tie after 4 rounds!'}</p>
+      ${scoreChart(g)}
       ${gameSummary(g)}
       <div class="details-list">${roundDetails(g)}</div>
       ${rematchButton(g)}
@@ -995,6 +1186,8 @@ function sheetLayer(sh) {
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
   else if (sh.type === 'rules') inner = rulesSheet();
+  else if (sh.type === 'settings') inner = settingsSheet();
+  else if (sh.type === 'stats') inner = statsSheet();
   return {
     key: `${sh.type}:${sh.mode || ''}:${sh.profileId || ''}`,
     shell: '<div class="sheet-backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true" data-body></div>',
@@ -1055,6 +1248,8 @@ function menuSheet() {
     <div class="menu-who"><span class="avatar" style="--hue:${hueFor(S.user.profileId)}">${esc(initials(S.user.name))}</span><div><strong>${esc(S.user.name)}</strong><span class="muted sm">${isDemo() ? 'Demo mode' : 'Signed in'}</span></div></div>
     ${pushLine}
     ${!isStandalone() ? `<button class="menu-item" data-act="${S.installEvt ? 'install' : 'iosInstall'}">⤓ Add to Home Screen</button>` : ''}
+    <button class="menu-item" data-act="settings">🂠 Table &amp; cards<small>Felt color, card backs, sound, hand layout</small></button>
+    <button class="menu-item" data-act="stats">📈 Your stats</button>
     <button class="menu-item" data-act="changePin">🔑 Change my PIN</button>
     <button class="menu-item" data-act="signOut">⇄ Switch player</button>
     ${isDemo() ? '<button class="menu-item danger" data-act="resetDemo">Reset demo data</button>' : ''}
@@ -1081,6 +1276,93 @@ function scoresSheet() {
     ${rematchButton(g)}
     ${canDelete ? '<button class="btn ghost danger wide" data-act="deleteGame">Delete this game</button>' : ''}
     <button class="btn wide" data-act="closeSheet">Close</button>`;
+}
+
+function settingsSheet() {
+  const st = S.settings;
+  const sw = (list, cur, act, kind) => list.map((x) => `
+    <button class="swatch ${kind}-${x.id} ${cur === x.id ? 'on' : ''}" data-act="${act}" data-v="${x.id}" aria-pressed="${cur === x.id}">
+      <span class="swatch-art">${kind === 'back' ? `<span class="pc back mini-back" data-back-preview="${x.id}"><span class="back-art"></span></span>` : ''}</span>
+      <span class="swatch-name">${x.name}</span>
+    </button>`).join('');
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Table &amp; cards</h2>
+    <h3 class="sheet-sub">Felt</h3>
+    <div class="swatches">${sw(FELTS, st.felt, 'setFelt', 'felt')}</div>
+    <h3 class="sheet-sub">Card backs</h3>
+    <div class="swatches">${sw(BACKS, st.back, 'setBack', 'back')}</div>
+    <h3 class="sheet-sub">Your hand</h3>
+    <div class="seg" role="radiogroup">
+      <button class="${st.layout === 'fan' ? 'on' : ''}" data-act="setLayout" data-v="fan" role="radio" aria-checked="${st.layout === 'fan'}">Fanned</button>
+      <button class="${st.layout === 'grid' ? 'on' : ''}" data-act="setLayout" data-v="grid" role="radio" aria-checked="${st.layout === 'grid'}">Grid</button>
+    </div>
+    <button class="menu-item toggle" data-act="toggleSound" role="switch" aria-checked="${st.sound}">
+      <span>Sound effects</span><span class="switch ${st.sound ? 'on' : ''}"><i></i></span>
+    </button>
+    <p class="muted sm">Saved on this device. Tip: double-tap a card to select every card of that rank.</p>
+    <button class="btn wide" data-act="closeSheet">Done</button>`;
+}
+
+function statsSheet() {
+  const finished = S.games.filter((g) => g.status === 'over' && !g.practice && g.winners);
+  const rec = record();
+  let best = null, total = 0, grabs = 0, books = 0, outs = 0, rounds = 0;
+  for (const g of finished) {
+    const me = mySeat(g);
+    const ti = E.teamIndexOf(g, me);
+    total += g.totals[ti];
+    for (const res of g.results) {
+      const row = res.rows[ti];
+      rounds++;
+      if (!best || row.total > best.total) best = { total: row.total, round: res.round };
+      grabs += Math.round((row.spin || 0) / 100);
+      books += (row.clean || 0) + (row.dirty || 0);
+      if (res.out === me) outs++;
+    }
+  }
+  const avg = finished.length ? Math.round(total / finished.length) : 0;
+  const practice = S.games.filter((g) => g.practice && g.status === 'over');
+  const pw = practice.filter((g) => (g.winners || []).includes(E.teamIndexOf(g, mySeat(g)))).length;
+  const tile = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Your stats</h2>
+    ${finished.length ? `
+    <div class="stats">
+      ${tile(`${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''}`, 'Wins–losses')}
+      ${tile(finished.length ? `${Math.round((rec.w / finished.length) * 100)}%` : '—', 'Win rate')}
+      ${tile(avg.toLocaleString(), 'Average final score')}
+      ${tile(best ? best.total.toLocaleString() : '—', 'Best round')}
+      ${tile(books, 'Books made')}
+      ${tile(outs, 'Times you went out')}
+      ${tile(grabs, 'Perfect grabs')}
+      ${tile(rounds, 'Rounds played')}
+    </div>` : '<p class="muted">Finish a game against your friends to start your stats.</p>'}
+    ${practice.length ? `<p class="muted sm">Practice vs computer: ${pw} won of ${practice.length} (not counted above).</p>` : ''}
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
+}
+
+// Running score by round, one line per side.
+function scoreChart(g) {
+  if (!g.results.length) return '';
+  const series = g.teams.map((_, ti) => {
+    let run = 0;
+    return [0, ...g.results.map((r) => (run += r.rows[ti].total))];
+  });
+  const all = series.flat();
+  const lo = Math.min(0, ...all), hi = Math.max(...all, 1);
+  const W = 300, H = 120, P = 18;
+  const x = (i) => P + (i * (W - P * 2)) / Math.max(1, g.results.length);
+  const y = (v) => H - P - ((v - lo) / (hi - lo || 1)) * (H - P * 2);
+  const lines = series.map((pts, ti) => {
+    const d = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    const dots = pts.slice(1).map((v, i) => `<circle cx="${x(i + 1).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.2"/>`).join('');
+    return `<g class="series" style="--c:${SEAT_COLORS[ti % 4]}"><path d="${d}"/>${dots}</g>`;
+  }).join('');
+  const labels = g.results.map((r, i) => `<text x="${x(i + 1).toFixed(1)}" y="${H - 3}">R${r.round + 1}</text>`).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Running score by round">
+    <line class="axis" x1="${P}" x2="${W - P}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>${lines}${labels}</svg>`;
 }
 
 function rulesSheet() {
@@ -1143,10 +1425,10 @@ async function act(action, { quiet = false } = {}) {
   S.busy = true;
   document.body.classList.add('busy');
   try {
-    await S.backend.act(S.game.id, action);
+    await B(S.game.id).act(S.game.id, action);
     return true;
   } catch (e) {
-    if (!quiet) toast(friendly(e), 'error');
+    if (!quiet) { toast(friendly(e), 'error'); sfx.error(); }
     if (navigator.vibrate) navigator.vibrate(60);
     return false;
   } finally {
@@ -1206,7 +1488,15 @@ async function onClick(e) {
     // --- game
     case 'card': {
       const c = el.dataset.card;
-      if (S.sel.has(c)) S.sel.delete(c); else S.sel.add(c);
+      const now = Date.now();
+      const dbl = S.lastTap && S.lastTap.c === c && now - S.lastTap.t < 380;
+      S.lastTap = { c, t: now };
+      if (dbl && !E.isWild(c) && S.hand) {
+        // Double-tap: select every natural card of this rank.
+        S.hand.hand.filter((x) => !E.isWild(x) && E.rank(x) === E.rank(c)).forEach((x) => S.sel.add(x));
+        S.lastTap = null;
+      } else if (S.sel.has(c)) S.sel.delete(c); else S.sel.add(c);
+      sfx.select();
       S.fresh = new Set();
       render(); break;
     }
@@ -1235,6 +1525,13 @@ async function onClick(e) {
       if (await act({ type: 'discard', card: c })) S.sel.clear();
       render(); break;
     }
+    case 'practice': startPractice(); break;
+    case 'settings': S.sheet = { type: 'settings' }; render(); break;
+    case 'stats': S.sheet = { type: 'stats' }; render(); break;
+    case 'setFelt': S.settings.felt = el.dataset.v; saveSettings(); render(); break;
+    case 'setBack': S.settings.back = el.dataset.v; saveSettings(); render(); break;
+    case 'setLayout': S.settings.layout = el.dataset.v; saveSettings(); render(); break;
+    case 'toggleSound': S.settings.sound = !S.settings.sound; saveSettings(); if (S.settings.sound) sfx.book(); render(); break;
     case 'toggleReact': S.reactOpen = !S.reactOpen; render(); break;
     case 'react': {
       S.reactOpen = false;
@@ -1259,11 +1556,11 @@ async function onClick(e) {
       const old = g;
       el.disabled = true;
       try {
-        const newId = await S.backend.createGame({ players: old.players, names: old.names, mode: old.mode });
-        await S.backend.act(old.id, { type: 'setRematch', id: newId });
+        const newId = await B(old.id).createGame({ players: old.players, names: old.names, mode: old.mode });
+        await B(old.id).act(old.id, { type: 'setRematch', id: newId });
         await new Promise((r) => setTimeout(r, 400));
         const winner = (S.game && S.game.rematch) || newId;
-        if (winner !== newId) await S.backend.deleteGame(newId).catch(() => {});
+        if (winner !== newId) await B(old.id).deleteGame(newId).catch(() => {});
         S.sheet = null;
         go(`#/g/${winner}`);
       } catch (err) {
@@ -1285,7 +1582,7 @@ async function onClick(e) {
     case 'confirmYes': {
       const then = S.sheet && S.sheet.then;
       S.sheet = null;
-      if (then === 'deleteGame') { const gid = g.id; closeGame(); go('#/'); await S.backend.deleteGame(gid).catch((err) => toast(friendly(err), 'error')); }
+      if (then === 'deleteGame') { const gid = g.id; closeGame(); go('#/'); await B(gid).deleteGame(gid).catch((err) => toast(friendly(err), 'error')); }
       if (then === 'resetDemo') { try { localStorage.removeItem('hf-demo-v1'); sessionStorage.clear(); } catch { /* ignore */ } location.reload(); }
       render(); break;
     }
@@ -1321,10 +1618,20 @@ async function doSpin() {
   const wheel = $('#overlay .wheel');
   const btn = $('#overlay [data-act="spin"]');
   if (btn) { btn.disabled = true; btn.textContent = 'Spinning…'; }
+  // Ratchet clicks that slow down with the wheel.
+  let tickAt = 0;
+  let gap = 34;
+  const ticks = [];
+  while (tickAt < 4000 && !reducedMotion()) { ticks.push(setTimeout(() => sfx.tick(Math.max(0.12, 0.4 - tickAt / 12000)), tickAt)); tickAt += gap; gap *= 1.075; }
   const [ok] = await Promise.all([act({ type: 'spin', value }), wheel ? spinTo(wheel, value, { reduced: reducedMotion() }) : Promise.resolve()]);
+  ticks.forEach(clearTimeout);
   if (!ok) { S.spin = null; render(); return; }
   S.spin.phase = 'result';
-  if (value === E.SPIN_TARGET && navigator.vibrate) navigator.vibrate([40, 60, 40, 60, 120]);
+  if (value === E.SPIN_TARGET) {
+    if (navigator.vibrate) navigator.vibrate([40, 60, 40, 60, 120]);
+    sfx.jackpot();
+    confetti({ count: 120, gold: true });
+  } else sfx.card();
   regionCache.delete('overlay');
   render();
   const w = $('#overlay .wheel');
@@ -1405,6 +1712,43 @@ async function createGame() {
     toast(friendly(e), 'error');
     render();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Computer opponent (practice games)
+// ---------------------------------------------------------------------------
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function driveBot(gid) {
+  if (S.botBusy[gid]) return;
+  const st = S.practice.fullState(gid);
+  if (!st) return;
+  const seat = st.g.players.indexOf(BOT_UID);
+  if (seat < 0) return;
+  const g = st.g;
+  const botsMove = (g.status === 'spinning' && g.spins[seat] === undefined) || (g.status === 'playing' && g.turn === seat);
+  if (!botsMove) return;
+  S.botBusy[gid] = true;
+  try {
+    await wait(g.status === 'spinning' ? 900 : 1100);
+    const fresh = S.practice.fullState(gid);
+    if (!fresh) return;
+    const plan = planTurn(fresh, seat);
+    for (const a of plan) {
+      if (S.route.name !== 'game' || S.route.id !== gid) await wait(50); else await wait(a.type === 'discard' ? 750 : 650);
+      try { await S.practice.actAs(gid, seat, a); } catch (e) { console.warn('bot move failed', a, e); break; }
+    }
+  } finally {
+    S.botBusy[gid] = false;
+  }
+  // If it's somehow still the bot's move (e.g. a new round), go again.
+  const after = S.practice.fullState(gid);
+  if (after && ((after.g.status === 'playing' && after.g.turn === seat) || (after.g.status === 'spinning' && after.g.spins[seat] === undefined))) driveBot(gid);
+}
+
+async function startPractice() {
+  const id = await S.practice.createGame({});
+  go(`#/g/${id}`);
 }
 
 boot();

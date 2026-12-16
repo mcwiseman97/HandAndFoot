@@ -18,6 +18,10 @@ A clean, phone-first Hand & Foot card game for friends and family. Everyone play
 - **Celebrations and reactions.** Confetti when you finish a book or win, plus quick emoji reactions (👍 😂 🔥 …) that pop up on the sender's seat.
 - **End-of-game summary.** Every round's score for each side, the final totals, an expandable breakdown of each round, and a one-tap **Rematch**.
 - **Your record.** Finished games are kept in their own list on the home screen, along with your win–loss record.
+- **Practice vs computer.** Play a full game against Rook, a computer opponent, any time. Practice games stay on your device, work offline, and don't count toward your record.
+- **A real card table.** Printed-style cards (corner indices, court cards, jokers), a fanned hand, melds shown as little card spreads with Clean/Dirty ribbons, a hand-thrown discard pile, and cards that glide to where they're played.
+- **Table & cards settings.** Four felt colors, four card-back designs, fanned or grid hand, and sound effects (synthesized card snaps, book chimes, a wheel ratchet). Double-tap a card to select every card of that rank.
+- **Stats.** Win–loss record, win rate, average score, best round, books made and perfect grabs, plus a running-score chart on the final screen.
 - **Turn alerts (optional).** Push notifications when it's your turn, when a round starts, and when a round ends. These need the Blaze plan (see setup step 5).
 
 ## House rules (built in)
@@ -122,11 +126,16 @@ js/app.js                screens and interactions
 js/wheel.js              the spin wheel
 js/backend-firebase.js   Firestore sync, PIN sign-in, push registration
 js/backend-demo.js       local demo backend (same interface)
+js/backend-practice.js   practice games vs the computer (on-device)
+js/bot.js                the computer opponent (plans each turn through the rules engine)
+js/sound.js              synthesized sound effects
+fonts/                   Bodoni Moda display face (SIL Open Font License)
 js/config.js             your Firebase config + VAPID key
 sw.js                    offline cache + notification display
 functions/index.js       Cloud Function that sends turn notifications
 firestore.rules          who can read/write what
 tests/engine.test.mjs    rules tests, including a fuzz test of full games
+tests/bot.test.mjs       computer-vs-computer full games (2 and 4 players)
 ```
 
 Each move runs through the same rules engine inside a Firestore transaction. Two players tapping at the same moment can't corrupt a game.

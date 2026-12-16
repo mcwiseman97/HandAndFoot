@@ -1,5 +1,5 @@
 // Service worker: offline app shell + turn notifications.
-const VERSION = 'hf-v5';
+const VERSION = 'hf-v7';
 const SHELL = [
   './',
   './index.html',
@@ -11,6 +11,10 @@ const SHELL = [
   './js/config.js',
   './js/backend-demo.js',
   './js/backend-firebase.js',
+  './js/backend-practice.js',
+  './js/bot.js',
+  './js/sound.js',
+  './fonts/bodoni-moda.woff2',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
