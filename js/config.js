@@ -13,6 +13,10 @@ export const firebaseConfig = {
 // Firebase console → Project settings → Cloud Messaging → Web Push certificates (public key).
 export const vapidKey = 'BBHurIl8fg3clir54wE8wwmV6JyObyaxM02VnuBMC7jGiUo1LmASYGw3obzc-5WDCFGgwy8XJw1Mhv1xfe0_KtU';
 
+// Closed-app push notifications need the Cloud Function in /functions, which needs Firebase's
+// pay-as-you-go (Blaze) plan. Set this to true after deploying it (see README).
+export const pushEnabled = false;
+
 export const appSettings = {
   title: 'Hand & Foot',
 };

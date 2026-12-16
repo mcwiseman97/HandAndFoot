@@ -11,7 +11,7 @@ const SDK = `https://www.gstatic.com/firebasejs/${V}`;
 const emailFor = (profileId) => `${profileId}@players.example.com`;
 const passwordFor = (profileId, pin) => `hf-${pin}-${profileId}`;
 
-export async function createFirebaseBackend(config, vapidKey) {
+export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true } = {}) {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
@@ -175,6 +175,11 @@ export async function createFirebaseBackend(config, vapidKey) {
   };
 
   // Work out whether push can work on this device.
+  if (!pushEnabled) {
+    api.push.disabled = true;
+    api.push.reason = 'Turn alerts are turned off for this app.';
+    return api;
+  }
   try {
     const M = await import(`${SDK}/firebase-messaging.js`);
     const ok = await M.isSupported();

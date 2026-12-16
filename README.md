@@ -82,7 +82,9 @@ firebase deploy --only firestore:rules
 
 Under **Project settings → Cloud Messaging → Web configuration → Web Push certificates**, click **Generate key pair**. Paste the key into `vapidKey` in `js/config.js`.
 
-### 5. Deploy the notification function (Blaze plan)
+### 5. Deploy the notification function (optional, Blaze plan)
+
+Notifications are off by default (`pushEnabled = false` in `js/config.js`). To turn them on, upgrade the project to Blaze, deploy the function, then set `pushEnabled = true` and push.
 
 ```bash
 cd functions && npm install && cd ..

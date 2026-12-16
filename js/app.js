@@ -1,5 +1,7 @@
 import * as E from './engine.js';
-import { firebaseConfig, vapidKey } from './config.js';
+import * as CONFIG from './config.js';
+const { firebaseConfig, vapidKey } = CONFIG;
+const pushEnabled = CONFIG.pushEnabled !== false;
 import { esc, friendly, validPin, cleanName } from './util.js';
 import { createDemoBackend } from './backend-demo.js';
 import { wheelSVG, spinTo, restOn } from './wheel.js';
@@ -78,17 +80,22 @@ function toast(msg, kind = 'info') {
 // Boot
 // ---------------------------------------------------------------------------
 async function boot() {
-  const configured = firebaseConfig && firebaseConfig.apiKey && !/PASTE/i.test(firebaseConfig.apiKey);
+  const forceDemo = new URLSearchParams(location.search).has('demo');
+  const configured = !forceDemo && firebaseConfig && firebaseConfig.apiKey && !/PASTE/i.test(firebaseConfig.apiKey);
   try {
     if (configured) {
       const { createFirebaseBackend } = await import('./backend-firebase.js');
-      S.backend = await createFirebaseBackend(firebaseConfig, vapidKey);
+      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled });
     } else {
       S.backend = createDemoBackend();
     }
   } catch (e) {
-    console.error('Firebase failed to start, using demo mode', e);
-    S.backend = createDemoBackend();
+    console.error('Firebase failed to start', e);
+    setRegion('app', `<div class="center-screen"><div class="panel center" style="margin:0 16px">
+      <h2>Can’t reach the game server</h2>
+      <p class="muted">Check your internet connection and try again.</p>
+      <button class="btn primary" onclick="location.reload()">Try again</button></div></div>`);
+    return;
   }
   await S.backend.init();
   document.body.classList.toggle('demo', isDemo());
@@ -379,7 +386,7 @@ function installCardHTML() {
 
 function alertsCardHTML() {
   if (S.pushStatus === 'on' || S.pushStatus === 'unknown') return '';
-  if (isDemo()) return '';
+  if (isDemo() || S.backend.push.disabled) return '';
   const p = S.backend.push;
   if (S.pushStatus === 'blocked') {
     return `<div class="notice muted-notice"><div class="notice-icon">🔕</div><div class="notice-body"><strong>Turn alerts are blocked</strong><span>Allow notifications for this app in your phone’s settings.</span></div></div>`;
@@ -834,7 +841,7 @@ function pinSheet(sh) {
 
 function menuSheet() {
   const p = S.backend.push;
-  const pushLine = isDemo()
+  const pushLine = isDemo() || p.disabled
     ? ''
     : S.pushStatus === 'on'
       ? '<div class="menu-item static">🔔 Turn alerts are on</div>'
