@@ -176,6 +176,19 @@ test('cannot go out without the required books', () => {
   assert.throws(() => E.apply(st, 0, { type: 'discard', card: '9-S-1' }), /needs a 7s book/);
 });
 
+test('in the foot you cannot meld down to one card before your books are done', () => {
+  let st = startGame(2);
+  st.g.phase = 'play';
+  st.g.teams[0].down = true;
+  st.g.teams[0].melds = [{ id: 60, r: '6', cards: ['6-S-1', '6-H-2', '6-D-3'] }];
+  setHand(st, 0, ['6-C-4', '5-S-5'], { inFoot: true, foot: [] });
+  assert.throws(() => E.apply(st, 0, { type: 'meld', cards: ['6-C-4'], target: 60 }), /Keep at least 2 cards/);
+  // with 3 cards it's fine to meld one
+  setHand(st, 0, ['6-C-4', '5-S-5', '9-S-6'], { inFoot: true, foot: [] });
+  const r = E.apply(st, 0, { type: 'meld', cards: ['6-C-4'], target: 60 }).state;
+  assert.equal(r.hands[0].hand.length, 2);
+});
+
 const book = (id, r, wild = false) => ({ id, r, cards: Array.from({ length: 7 }, (_, i) => (wild && i === 0 ? `2-S-${id}${i}` : `${r}-H-${id}${i}`)) });
 
 test('requirements: 7s book plus 2 clean and 2 dirty', () => {

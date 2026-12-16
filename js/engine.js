@@ -221,7 +221,13 @@ function afterPlay(ctx, { discarded = false } = {}) {
   const g = ctx.s.g;
   const h = ctx.s.hands[ctx.seat];
   const team = g.teams[teamIndexOf(g, ctx.seat)];
-  if (h.hand.length) return 'continue';
+  if (h.hand.length) {
+    // In your foot, until your team can go out you need a card to discard and one to keep.
+    if (h.inFoot && !discarded && h.hand.length < 2 && !requirements(team).met) {
+      fail('Keep at least 2 cards in your foot (one to discard, one to hold) until your team has a 7s book, 2 clean books and 2 dirty books.');
+    }
+    return 'continue';
+  }
   if (!h.inFoot) {
     h.hand = h.foot; h.foot = []; h.inFoot = true;
     log(g, ctx.seat, 'picked up their foot');
