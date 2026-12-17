@@ -108,7 +108,7 @@ const docName = (env, path) => `projects/${env.PROJECT_ID}/databases/(default)/d
 export function eventFor(g, callerUid) {
   const last = (g.log || [])[(g.log || []).length - 1];
   const lastLine = last && last.s != null ? `${first(g.names[g.players[last.s]])} ${last.t}` : '';
-  const exceptCaller = (uids) => uids.filter((u) => u !== callerUid);
+  const exceptCaller = (uids) => uids.filter((u) => u !== callerUid && !(g.status === 'spinning' && g.round === 0 && u === g.createdBy));
   if (g.status === 'spinning') {
     const waiting = g.players.filter((u, s) => !g.spins || g.spins[s] === undefined || g.spins[s] === null);
     const fresh = g.round === 0;
@@ -175,6 +175,45 @@ async function sendTo(env, uid, g, gameId, ev) {
   return sent;
 }
 
+// Send an event's notifications, once per moment (shared by the app's ping and the cron).
+async function deliver(env, gameId, g, ev) {
+  if (!ev || !ev.to.length) return { sent: 0 };
+  const seen = (await getDoc(env, `notify/${gameId}`)) || {};
+  if (seen.key === ev.key) return { sent: 0, reason: 'already sent' };
+  await commit(env, [{
+    update: { name: docName(env, `notify/${gameId}`), fields: { key: { stringValue: ev.key }, at: { integerValue: String(Date.now()) } } },
+  }]);
+  let sent = 0;
+  for (const to of ev.to) sent += await sendTo(env, to, g, gameId, ev).catch(() => 0);
+  return { sent };
+}
+
+// Every minute: look at games that changed in the last few minutes and send anything that
+// hasn't gone out yet. This covers players whose app is out of date and doesn't ping.
+export async function sweep(env, now = Date.now()) {
+  const res = await fetch(`https://firestore.googleapis.com/v1/projects/${env.PROJECT_ID}/databases/(default)/documents:runQuery`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${await accessToken(env)}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'games' }],
+        where: { fieldFilter: { field: { fieldPath: 'updatedAt' }, op: 'GREATER_THAN', value: { integerValue: String(now - 4 * 60 * 1000) } } },
+        limit: 50,
+      },
+    }),
+  });
+  if (!res.ok) throw new Error(`query: ${res.status}`);
+  let sent = 0;
+  for (const row of await res.json()) {
+    if (!row.document) continue;
+    const gameId = row.document.name.split('/').pop();
+    const g = decode({ mapValue: { fields: row.document.fields || {} } });
+    const out = await deliver(env, gameId, g, eventFor(g, null)).catch((e) => { console.error(e); return { sent: 0 }; });
+    sent += out.sent;
+  }
+  return sent;
+}
+
 // ---------- HTTP ----------
 function cors(env, req) {
   const origin = req.headers.get('origin') || '';
@@ -210,22 +249,14 @@ export async function handle(req, env) {
   if (!g || !(g.players || []).includes(uid)) return json({ error: 'not your game' }, 403, h);
   if (g.updatedAt && Date.now() - g.updatedAt > 10 * 60 * 1000) return json({ sent: 0, reason: 'stale' }, 200, h);
 
-  const ev = eventFor(g, uid);
-  if (!ev || !ev.to.length) return json({ sent: 0 }, 200, h);
-
-  // Only once per moment.
-  const seen = (await getDoc(env, `notify/${gameId}`)) || {};
-  if (seen.key === ev.key) return json({ sent: 0, reason: 'already sent' }, 200, h);
-  await commit(env, [{
-    update: { name: docName(env, `notify/${gameId}`), fields: { key: { stringValue: ev.key }, at: { integerValue: String(Date.now()) } } },
-  }]);
-
-  let sent = 0;
-  for (const to of ev.to) sent += await sendTo(env, to, g, gameId, ev).catch(() => 0);
-  return json({ sent }, 200, h);
+  const sent = await deliver(env, gameId, g, eventFor(g, uid));
+  return json(sent, 200, h);
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(sweep(env).catch((e) => console.error('sweep', e)));
+  },
   async fetch(req, env) {
     try {
       return await handle(req, env);

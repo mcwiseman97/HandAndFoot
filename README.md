@@ -31,7 +31,7 @@ A clean, phone-first Hand & Foot card game for friends and family. Everyone play
 - 11-card hand and 11-card foot each. Every game uses four decks of cards, jokers in.
 - Four rounds. You need 50, 90, 120, then 150 points to go down.
 - On your turn, draw 2 from the stock, or pick up the top 7 cards of the pile with two natural cards that match the top card. You can't pick up a wild or a 3.
-- Melds start with at least 3 cards of one rank, and must have more natural cards than wilds. Wilds are 2s and jokers, max 3 per meld. A meld becomes a book at 7 cards.
+- Melds start with at least 3 cards of one rank, and must have more natural cards than wilds. Wilds are 2s and jokers, and a meld can hold any number of them as long as it has more naturals. A meld becomes a book at 7 cards.
 - 3s can't be melded. Black 3s count −10 and red 3s −300 if they're left in your hand or foot.
 - To go out your team needs a book of 7s (clean or dirty), plus 2 clean books and 2 dirty books. 7s books never count as one of the clean or dirty books.
 - To go out you must be in your foot and play every card (meld them, or discard your last one). Until your team has its books, you must keep at least 2 cards in your foot.

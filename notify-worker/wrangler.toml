@@ -2,6 +2,10 @@ name = "handandfoot-notify"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
+# Every minute, catch up on any notifications that haven't gone out (free plan allows this).
+[triggers]
+crons = ["* * * * *"]
+
 [vars]
 PROJECT_ID = "handandfoot-d76f4"
 APP_URL = "https://mcwiseman97.github.io/HandAndFoot/"

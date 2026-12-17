@@ -85,10 +85,13 @@ test('meld validation: 3s, wild ratio, max wilds', () => {
   assert.throws(() => E.apply(st, 0, { type: 'meld', cards: ['8-S-4', '8-H-5'] }), /at least 3/);
   const ok = E.apply(st, 0, { type: 'meld', cards: ['8-S-4', '8-H-5', '2-C-6'] }).state;
   assert.equal(ok.g.teams[0].melds.length, 1);
+  // No fixed cap on wilds: only more naturals than wilds.
   assert.throws(
     () => E.apply(st, 0, { type: 'meld', cards: ['9-S-8', '9-H-9', '9-D-10', '9-C-14', '2-H-11', '2-S-12', 'JK-X-13', '2-C-6'] }),
-    /at most 3 wild/,
+    /more natural/,
   );
+  const four = E.apply(st, 0, { type: 'meld', cards: ['9-S-8', '9-H-9', '9-D-10', '9-C-14', '9-C-15', '2-H-11', '2-S-12', 'JK-X-13', '2-C-6'] }).state;
+  assert.equal(four.g.teams[0].melds[0].cards.length, 9, '5 naturals + 4 wilds is fine');
 });
 
 test('books can grow past 7 and a second meld of the same rank can be started', () => {

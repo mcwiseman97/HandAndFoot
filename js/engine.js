@@ -8,7 +8,6 @@ export const MINS = [50, 90, 120, 150];
 export const HAND_SIZE = 11;
 export const DECKS = 4; // every game uses four 54-card decks (jokers in)
 export const BOOK_SIZE = 7;
-export const MAX_WILDS = 3;
 export const PICKUP_COUNT = 7;
 export const SPIN_VALUES = [18, 19, 20, 21, 22, 23, 24, 25, 26];
 export const SPIN_TARGET = HAND_SIZE * 2; // 22: the exact number of cards you need
@@ -93,7 +92,6 @@ export function checkMeld(cards, { isNew = true } = {}) {
   if (nat.some((c) => rank(c) !== r)) fail('Natural cards in a meld must all be the same rank.');
   if (r === '3') fail('3s can’t be melded.');
   if (isNew && cards.length < 3) fail('A new meld needs at least 3 cards.');
-  if (wilds > MAX_WILDS) fail(`A meld can hold at most ${MAX_WILDS} wild cards.`);
   if (wilds >= nat.length) fail('A meld needs more natural cards than wilds.');
   return r;
 }

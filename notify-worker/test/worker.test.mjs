@@ -1,7 +1,7 @@
 // Local test of the notification worker with fake Google services.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handle, eventFor } from '../src/index.js';
+import { handle, eventFor, sweep } from '../src/index.js';
 
 const enc = new TextEncoder();
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
@@ -46,6 +46,7 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
   const sent = [];
   const commits = [];
   let assertionChecked = false;
+  let queryRows = () => [];
   global.fetch = async (url, opts = {}) => {
     url = String(url);
     if (url.includes('/jwk/securetoken')) return new Response(JSON.stringify({ keys: [jwk] }), { headers: { 'cache-control': 'max-age=100' } });
@@ -54,6 +55,11 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
       const [h, c, sgn] = assertion.split('.');
       assertionChecked = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', sa.publicKey, Buffer.from(sgn, 'base64url'), enc.encode(`${h}.${c}`));
       return new Response(JSON.stringify({ access_token: 'AT', expires_in: 3600 }));
+    }
+    if (url.includes('documents:runQuery')) {
+      const q = JSON.parse(opts.body).structuredQuery;
+      assert.equal(q.where.fieldFilter.field.fieldPath, 'updatedAt');
+      return new Response(JSON.stringify(queryRows()));
     }
     if (url.includes('documents:commit')) {
       const body = JSON.parse(opts.body);
@@ -102,6 +108,15 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
   r = await call(await idToken('u0'));
   assert.deepEqual(await r.json(), { sent: 0, reason: 'already sent' });
   assert.equal(sent.length, 1);
+  // The cron sweep: the same moment again sends nothing; a new turn sends once.
+  db['games/g1'].turn = 0;
+  db['games/g1'].lastTurn = { seat: 1, lines: ['drew 2 cards', 'discarded 9♦'] };
+  db['pushTokens/u0'] = { tokens: ['michael-token'] };
+  queryRows = () => [{ document: { name: `projects/${PROJECT}/databases/(default)/documents/games/g1`, fields: fs(db['games/g1']).mapValue.fields } }];
+  assert.equal(await sweep(env), 1);
+  assert.equal(sent.at(-1).token, 'michael-token');
+  assert.match(sent.at(-1).data.body, /^Maddy discarded 9♦/);
+  assert.equal(await sweep(env), 0, 'no repeat on the next minute');
   // CORS preflight.
   r = await handle(new Request('https://w.example/notify', { method: 'OPTIONS', headers: { origin: 'https://example.github.io' } }), env);
   assert.equal(r.status, 204);
@@ -111,6 +126,7 @@ test('worker: events for spins, turns and round ends', () => {
   const g = { players: ['a', 'b', 'c', 'd'], names: { a: 'Ann', b: 'Bo', c: 'Cy', d: 'Di' }, createdBy: 'a', round: 0, status: 'spinning', spins: {} };
   let ev = eventFor(g, 'a');
   assert.deepEqual(ev.to, ['b', 'c', 'd']);
+  assert.deepEqual(eventFor(g, null).to, ['b', 'c', 'd'], 'the creator is never told about their own new game');
   assert.equal(ev.title, 'New Hand & Foot game');
   ev = eventFor({ ...g, round: 2, spins: { 0: 20 } }, 'a');
   assert.deepEqual(ev.to, ['b', 'c', 'd']);

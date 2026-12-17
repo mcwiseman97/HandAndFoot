@@ -93,7 +93,7 @@ export function playGreedy(start, seat, rng) {
           while (wilds.length && pts < min) {
             const nat = cards.filter((c) => !E.isWild(c)).length;
             const w = cards.length - nat;
-            if (w + 1 >= nat || w + 1 > E.MAX_WILDS) break;
+            if (w + 1 >= nat) break;
             cards.push(wilds[0]);
             pts += E.value(wilds[0]);
             wilds = wilds.slice(1);

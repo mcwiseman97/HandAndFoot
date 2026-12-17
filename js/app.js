@@ -915,7 +915,7 @@ function rulesList() {
       <li>Before each round, spin the wheel to “grab” your cards. Land on exactly 22 for +100.</li>
       <li>Four rounds. You need 50, 90, 120, then 150 points to go down.</li>
       <li>On your turn, draw 2 from the stock, or pick up the top 7 cards of the pile with two natural cards that match the top card. You can’t pick up a wild or a 3.</li>
-      <li>Melds start with at least 3 cards of one rank and must have more natural cards than wilds. Wilds are 2s and jokers, max 3 per meld. A meld becomes a book at 7 cards.</li>
+      <li>Melds start with at least 3 cards of one rank and must have more natural cards than wilds. Wilds are 2s and jokers, and a meld can hold any number of them as long as it has more naturals. A meld becomes a book at 7 cards.</li>
       <li>Books can keep growing past 7, and you can start another meld of a rank you already have. Wilds can’t go on a clean book.</li>
       <li>3s can’t be melded. Black 3s count −10 and red 3s −300 if they’re left in your hand or foot.</li>
       <li>To go out your team needs a book of 7s (clean or dirty), plus 2 clean books and 2 dirty books. 7s books never count as one of the clean or dirty books.</li>
@@ -2015,7 +2015,7 @@ function meldSheet(sh) {
   return `
     <div class="sheet-grab"></div>
     <h2>${E.rankName(m.r)} <span class="muted">· ${m.cards.length} cards</span></h2>
-    <p class="muted">${E.isBook(m) ? `${E.isClean(m) ? 'Clean' : 'Dirty'} book.` : `${7 - m.cards.length} more to make a book.`} ${wilds} of ${E.MAX_WILDS} wilds used · ${E.meldPoints(m.cards)} pts</p>
+    <p class="muted">${E.isBook(m) ? `${E.isClean(m) ? 'Clean' : 'Dirty'} book.` : `${7 - m.cards.length} more to make a book.`} ${wilds} wild${wilds === 1 ? '' : 's'}${(() => { const room = m.cards.length - wilds - 1 - wilds; return room > 0 ? ` (room for ${room} more)` : ' (no room for more)'; })()} · ${E.meldPoints(m.cards)} pts</p>
     <div class="meld-cards">${m.cards.map((c) => cardHTML(c, { data: false, small: true })).join('')}</div>
     ${matches.length ? `<button class="btn primary wide" data-act="quickAdd" data-id="${m.id}">Add your ${matches.length} ${matches.length === 1 ? E.rankName(m.r).replace(/s$/, '') : E.rankName(m.r)}</button>` : ''}
     <button class="btn wide" data-act="closeSheet">Close</button>`;
