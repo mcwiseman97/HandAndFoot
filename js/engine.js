@@ -81,6 +81,9 @@ export const isBook = (m) => m.cards.length >= BOOK_SIZE;
 export const isClean = (m) => !m.cards.some(isWild);
 export const meldPoints = (cards) => cards.reduce((a, c) => a + value(c), 0);
 
+// The team's unfinished (not yet a book) meld of a rank, if any.
+export const openMeldOf = (melds, r) => (melds || []).find((m) => m.r === r && !isBook(m)) || null;
+
 // Validates a full set of cards as one meld. Returns the natural rank.
 export function checkMeld(cards, { isNew = true } = {}) {
   const nat = cards.filter((c) => !isWild(c));
@@ -295,7 +298,7 @@ const ACTIONS = {
     log(g, ctx.seat, `drew ${drawn.length} card${drawn.length === 1 ? '' : 's'}`);
   },
 
-  pickup(ctx, { naturals = [] }) {
+  pickup(ctx, { naturals = [], target = null }) {
     requireTurn(ctx, 'draw');
     const g = ctx.s.g;
     const h = myHand(ctx);
@@ -310,12 +313,22 @@ const ACTIONS = {
     const rest = taken.slice(0, -1);
     h.hand.push(...rest);
     const team = g.teams[teamIndexOf(g, ctx.seat)];
-    const meld = { id: g.nextMeldId++, r: rank(top), cards: [top, ...naturals] };
-    touch(g, meld.id);
-    if (team.down) team.melds.push(meld);
-    else {
-      g.turnState.staged.push({ ...meld, locked: true });
-      g.turnState.pickup = { taken, naturals };
+    // With a target, the pile's top card and the two naturals join that unfinished meld of
+    // the same rank; without one they start a new meld (the app asks the player first).
+    const open = team.down && target != null
+      ? team.melds.find((m) => m.id === target && m.r === rank(top) && !isBook(m)) : null;
+    if (target != null && team.down && !open) fail('That meld isn’t available.');
+    if (open) {
+      open.cards = [...open.cards, top, ...naturals];
+      touch(g, open.id);
+    } else {
+      const meld = { id: g.nextMeldId++, r: rank(top), cards: [top, ...naturals] };
+      touch(g, meld.id);
+      if (team.down) team.melds.push(meld);
+      else {
+        g.turnState.staged.push({ ...meld, locked: true });
+        g.turnState.pickup = { taken, naturals };
+      }
     }
     g.phase = 'play';
     log(g, ctx.seat, `picked up ${taken.length} from the pile`);

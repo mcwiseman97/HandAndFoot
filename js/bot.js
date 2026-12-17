@@ -24,10 +24,30 @@ function rankCounts(hand) {
 }
 
 // Lay down melds, add to melds, and (when the team can) work toward going out.
+// The bot keeps one unfinished meld per rank: cards of a rank it already has going join it.
+function joinOpen(state, seat, a) {
+  const g = state.g;
+  const team = g.teams[E.teamIndexOf(g, seat)];
+  if (a.type === 'pickup' && a.target == null && team.down) {
+    const top = g.pile[g.pile.length - 1];
+    const open = top && E.openMeldOf(team.melds, E.rank(top));
+    return open ? { ...a, target: open.id } : a;
+  }
+  if (a.type === 'meld' && a.target == null) {
+    const nat = a.cards.filter((c) => !E.isWild(c));
+    const r = nat.length && nat.every((c) => E.rank(c) === E.rank(nat[0])) ? E.rank(nat[0]) : null;
+    const pool = team.down ? team.melds : (g.turnState?.staged || []);
+    const open = r && E.openMeldOf(pool, r);
+    return open ? { ...a, target: open.id } : a;
+  }
+  return a;
+}
+
 function playGreedy(start, seat, rng) {
   let cur = start;
   const actions = [];
-  const step = (a) => {
+  const step = (a0) => {
+    const a = joinOpen(cur, seat, a0);
     const next = tryApply(cur, seat, a, rng);
     if (!next) return false;
     cur = next;
@@ -165,7 +185,8 @@ export function planTurn(state, seat, rng = E.defaultRng) {
   if (g.status !== 'playing' || g.turn !== seat) return [];
   let cur = state;
   const actions = [];
-  const step = (a) => {
+  const step = (a0) => {
+    const a = joinOpen(cur, seat, a0);
     const next = tryApply(cur, seat, a, rng);
     if (!next) return false;
     cur = next;

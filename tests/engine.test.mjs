@@ -360,3 +360,33 @@ test('random full games never break invariants (fuzz)', () => {
     }
   }
 });
+
+test('a separate meld of the same rank is allowed; a target joins the open one', () => {
+  let st = startGame(2);
+  st.g.phase = 'play';
+  st.g.teams[0].down = true;
+  st.g.teams[0].melds = [{ id: 50, r: '10', cards: ['10-H-1', '10-D-2', '10-C-3'] }];
+  setHand(st, 0, ['10-S-4', '10-H-5', '2-C-7', '10-D-6', '10-S-8', '10-C-9', '5-C-10']);
+  let r = E.apply(st, 0, { type: 'meld', cards: ['10-S-4', '10-H-5', '2-C-7'], target: 50 }).state;
+  assert.equal(r.g.teams[0].melds.length, 1);
+  assert.equal(r.g.teams[0].melds[0].cards.length, 6);
+  r = E.apply(r, 0, { type: 'meld', cards: ['10-D-6', '10-S-8', '10-C-9'] }).state;
+  assert.equal(r.g.teams[0].melds.length, 2, 'player chose a separate 10s meld');
+  assert.equal(E.openMeldOf(r.g.teams[0].melds, '10').id, 50);
+});
+
+test('pickup can join the unfinished meld of that rank, or start its own', () => {
+  const base = () => {
+    const st = startGame(2);
+    st.g.teams[0].down = true;
+    st.g.teams[0].melds = [{ id: 60, r: 'Q', cards: ['Q-S-1', 'Q-C-2', 'Q-D-3'] }];
+    st.g.pile = ['4-S-4', 'Q-S-9'];
+    setHand(st, 0, ['Q-H-10', 'Q-D-11', '5-C-12']);
+    return st;
+  };
+  const joined = E.apply(base(), 0, { type: 'pickup', naturals: ['Q-H-10', 'Q-D-11'], target: 60 }).state;
+  assert.equal(joined.g.teams[0].melds.length, 1);
+  assert.equal(joined.g.teams[0].melds[0].cards.length, 6);
+  const apart = E.apply(base(), 0, { type: 'pickup', naturals: ['Q-H-10', 'Q-D-11'] }).state;
+  assert.equal(apart.g.teams[0].melds.length, 2);
+});

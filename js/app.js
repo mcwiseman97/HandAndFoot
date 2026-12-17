@@ -1404,6 +1404,7 @@ function sheetLayer(sh) {
   else if (sh.type === 'meld') inner = meldSheet(sh);
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
+  else if (sh.type === 'sameRank') inner = sameRankSheet(sh);
   else if (sh.type === 'rules') inner = rulesSheet();
   else if (sh.type === 'settings') inner = settingsSheet(sh);
   else if (sh.type === 'gameMenu') inner = gameMenuSheet();
@@ -1668,6 +1669,36 @@ function iosSheet() {
     <button class="btn primary wide" data-act="closeSheet">Got it</button>`;
 }
 
+// The team's unfinished meld of a rank that the current player could add to, if any.
+function openMeldFor(g, r, pickup) {
+  if (!g || !r) return null;
+  const me = mySeat(g);
+  if (me < 0) return null;
+  const t = g.teams[E.teamIndexOf(g, me)];
+  if (pickup && !t.down) return null; // a pickup before going down always starts its own meld
+  const pool = t.down ? t.melds : (g.turnState?.staged || []);
+  return E.openMeldOf(pool, r);
+}
+
+async function doPickup(g, naturals, target) {
+  const n = Math.min(7, g.pile.length);
+  const ok = await act(target != null ? { type: 'pickup', naturals, target } : { type: 'pickup', naturals });
+  if (ok) { S.sel.clear(); toast(`Picked up ${n} cards`, 'good'); }
+  return ok;
+}
+
+function sameRankSheet(sh) {
+  const rn = E.rankName(sh.r);
+  const what = sh.kind === 'pickup' ? 'The pile’s top card and your two' : `These ${sh.cards.length === 1 ? 'card' : 'cards'}`;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>You already have ${esc(rn)} going</h2>
+    <p class="muted">Your team’s ${esc(rn)} meld has ${sh.n} of 7. ${esc(what)} can go on it, or start a separate ${esc(rn)} meld.</p>
+    <button class="btn primary wide" data-act="sameRankJoin">Add to the ${esc(rn)} meld</button>
+    <button class="btn ghost wide" data-act="sameRankSeparate">Start a separate meld</button>
+    <button class="btn ghost wide" data-act="closeSheet">Cancel</button>`;
+}
+
 function confirmSheet(sh) {
   return `
     <div class="sheet-grab"></div>
@@ -1775,10 +1806,32 @@ async function onClick(e) {
         toast(E.isWild(top) || E.isThree(top) ? `You can’t pick up a ${E.isThree(top) ? '3' : 'wild'}.` : `Select two natural ${E.rankName(E.rank(top))} first.`, 'error');
         break;
       }
-      if (await act({ type: 'pickup', naturals: [...S.sel] })) { S.sel.clear(); toast(`Picked up ${Math.min(7, g.pile.length)} cards`, 'good'); }
+      {
+        const open = openMeldFor(g, E.rank(top), true);
+        if (open) { S.sheet = { type: 'sameRank', kind: 'pickup', r: E.rank(top), meldId: open.id, n: open.cards.length, cards: [...S.sel] }; render(); break; }
+      }
+      await doPickup(g, [...S.sel], null);
       render(); break;
     }
-    case 'newMeld': if (await act({ type: 'meld', cards: [...S.sel] })) S.sel.clear(); render(); break;
+    case 'newMeld': {
+      const sel = [...S.sel];
+      const nat = sel.filter((c) => !E.isWild(c));
+      const r = nat.length && nat.every((c) => E.rank(c) === E.rank(nat[0])) ? E.rank(nat[0]) : null;
+      const open = r && openMeldFor(S.game, r, false);
+      if (open) { S.sheet = { type: 'sameRank', kind: 'meld', r, meldId: open.id, n: open.cards.length, cards: sel }; render(); break; }
+      if (await act({ type: 'meld', cards: sel })) S.sel.clear();
+      render(); break;
+    }
+    case 'sameRankJoin':
+    case 'sameRankSeparate': {
+      const sh = S.sheet;
+      S.sheet = null;
+      if (!sh || sh.type !== 'sameRank') { render(); break; }
+      const target = a === 'sameRankJoin' ? sh.meldId : null;
+      if (sh.kind === 'pickup') await doPickup(S.game, sh.cards, target);
+      else if (await act(target != null ? { type: 'meld', cards: sh.cards, target } : { type: 'meld', cards: sh.cards })) S.sel.clear();
+      render(); break;
+    }
     case 'meld': onMeldTap(Number(id)); break;
     case 'discard': {
       const c = [...S.sel][0];
