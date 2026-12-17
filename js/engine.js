@@ -406,6 +406,16 @@ const ACTIONS = {
     if (res !== 'out') nextTurn(g);
   },
 
+  // End a game early for everyone. It won't count toward anyone's record.
+  endGame(ctx) {
+    const g = ctx.s.g;
+    if (g.status === 'over' || g.status === 'ended') fail('This game is already finished.');
+    g.status = 'ended';
+    g.endedBy = ctx.seat;
+    g.turnState = emptyTurnState();
+    log(g, ctx.seat, 'ended the game');
+  },
+
   react(ctx, { emoji }) {
     const g = ctx.s.g;
     if (!REACTIONS.includes(emoji)) fail('That reaction isn’t available.');

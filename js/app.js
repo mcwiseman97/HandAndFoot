@@ -581,46 +581,97 @@ function hueFor(id) {
 // Home
 // ---------------------------------------------------------------------------
 function homeView() {
-  const active = S.games.filter((g) => g.status !== 'over');
+  const active = S.games.filter((g) => g.status !== 'over' && g.status !== 'ended');
   const done = S.games.filter((g) => g.status === 'over');
+  const waiting = active.filter(isMyMove);
+  const next = waiting.find((g) => !g.practice) || waiting[0] || null;
+  const rest = active.filter((g) => !next || g.id !== next.id);
   const games = S.gamesLoaded
-    ? active.length
-      ? active.map(gameRowHTML).join('')
-      : `<p class="empty">${done.length ? 'No games in progress.' : 'No games yet. Start one and invite your crew.'}</p>`
+    ? rest.length
+      ? rest.map(gameRowHTML).join('')
+      : `<p class="empty">${next ? 'Nothing else in progress.' : done.length ? 'No games in progress. Start one above.' : 'No games yet. Start one and invite your crew.'}</p>`
     : '<div class="spinner sm"></div>';
   const rec = record();
   const groups = historyGroups();
+  const st = myStats();
+  const statsStrip = st.games ? `
+    <button class="stat-strip" data-act="stats" aria-label="Your stats">
+      <span><b>${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''}</b><small>Record</small></span>
+      <span><b>${Math.round((rec.w / st.games) * 100)}%</b><small>Win rate</small></span>
+      <span><b>${st.best ? st.best.toLocaleString() : '—'}</b><small>Best round</small></span>
+      <span><b>${st.grabs}</b><small>Perfect grabs</small></span>
+    </button>` : '';
   const finished = groups.length ? `
     <section class="panel">
-      <div class="panel-head">
-        <h2>History</h2>
-        ${rec.w + rec.l + rec.t ? `<span class="record">${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''} overall</span>` : ''}
-      </div>
+      <div class="panel-head"><h2>History</h2>${rec.w + rec.l + rec.t ? `<span class="record">${rec.w}–${rec.l}${rec.t ? `–${rec.t}` : ''} overall</span>` : ''}</div>
       <div class="game-list">${groups.map(historyRowHTML).join('')}</div>
     </section>` : '';
+  const nWait = waiting.length;
   return `
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">♠</span> Hand &amp; Foot</div>
+    <div class="brand"><img class="brand-icon" src="./icons/icon-192.png" alt="" width="34" height="34"> Hand &amp; Foot</div>
     <button class="avatar-btn" data-act="menu" aria-label="Account menu">
       <span class="avatar" style="--hue:${hueFor(S.user.profileId)}">${esc(initials(S.user.name))}</span>
     </button>
   </header>
   <main class="screen home">
-    <h1 class="hello">Hi, ${esc(firstName(S.user.name))}</h1>
+    <div class="greet">
+      <h1 class="hello">Hi, ${esc(firstName(S.user.name))}</h1>
+      <p class="muted">${S.gamesLoaded ? (nWait ? `${nWait} game${nWait === 1 ? ' is' : 's are'} waiting on you.` : active.length ? 'Nothing waiting on you right now.' : 'Ready for a game?') : ''}</p>
+    </div>
     ${isDemo() ? demoNote() : ''}
+    ${next ? upNextHTML(next) : ''}
+    <div class="tiles">
+      <button class="tile tile-new" data-act="goNew"><span class="tile-ico" aria-hidden="true">＋</span><b>New game</b><small>With friends &amp; family</small></button>
+      <button class="tile tile-practice" data-act="practice"><span class="tile-ico" aria-hidden="true">♜</span><b>Practice</b><small>vs Rook, works offline</small></button>
+    </div>
     ${installCardHTML()}
     ${alertsCardHTML()}
-    <div class="cta-row">
-      <button class="btn primary big" data-act="goNew">New game</button>
-      <button class="btn big practice-btn" data-act="practice"><span aria-hidden="true">♜</span> Practice vs computer</button>
-    </div>
     <section class="panel">
-      <h2>Your games</h2>
+      <div class="panel-head"><h2>${next ? 'Also in progress' : 'Your games'}</h2>${rest.length ? `<span class="count">${rest.length}</span>` : ''}</div>
       <div class="game-list">${games}</div>
     </section>
+    ${statsStrip}
     ${finished}
     ${rulesHTML()}
   </main>`;
+}
+
+// The game that's waiting on you, front and center.
+function upNextHTML(g) {
+  const me = mySeat(g);
+  const ti = E.teamIndexOf(g, me);
+  const spin = g.status === 'spinning';
+  const opp = g.teams.map((_, i) => i).filter((i) => i !== ti);
+  const score = g.results.length
+    ? `<span class="un-score"><b>You ${g.totals[ti].toLocaleString()}</b>${opp.map((i) => ` · ${esc(teamNameFor(g, i))} ${g.totals[i].toLocaleString()}`).join('')}</span>`
+    : `<span class="un-score">Go down at ${g.mins[g.round]}</span>`;
+  const c = g.counts && g.counts[me];
+  const where = !spin && c ? ` · you're in your ${c.inFoot ? 'foot' : 'hand'}` : '';
+  return `
+  <div class="upnext-wrap">
+  <button class="upnext" data-act="openGame" data-id="${esc(g.id)}">
+    <span class="un-deco" aria-hidden="true">${backHTML()}${backHTML()}${backHTML()}</span>
+    <span class="un-label">${spin ? 'Spin to grab your cards' : 'Your turn'} · Round ${g.round + 1} of 4${where}</span>
+    <span class="un-title">${esc(matchupLabel(g).replace(/^vs /, 'vs '))}${g.practice ? ' <span class="tag">Practice</span>' : ''}</span>
+    ${score}
+    <span class="un-play">${spin ? 'Spin' : 'Play'}</span>
+  </button>
+  <button class="row-more un-more" data-act="rowMenu" data-id="${esc(g.id)}" aria-label="Options for this game">⋯</button>
+  </div>`;
+}
+
+function myStats() {
+  const finished = S.games.filter((g) => g.status === 'over' && !g.practice && g.winners);
+  let best = 0, grabs = 0;
+  for (const g of finished) {
+    const ti = E.teamIndexOf(g, mySeat(g));
+    for (const res of g.results) {
+      best = Math.max(best, res.rows[ti].total);
+      grabs += Math.round((res.rows[ti].spin || 0) / 100);
+    }
+  }
+  return { games: finished.length, best, grabs };
 }
 
 function record() {
@@ -741,13 +792,17 @@ function gameRowHTML(g) {
   const date = new Date(g.updatedAt || g.createdAt || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const style = g.practice ? 'Practice' : g.mode === 'partners' ? 'Partners' : `${g.players.length} players`;
   return `
-  <button class="game-row ${cls}" data-act="openGame" data-id="${esc(g.id)}">
-    <span class="gr-main">
-      <span class="gr-title">${esc(gameTitle(g))}</span>
-      <span class="gr-sub">${style} · ${g.status === 'over' ? 'Final' : `Round ${g.round + 1} of 4`} · ${date}</span>
-    </span>
-    <span class="gr-status ${cls}">${esc(status)}</span>
-  </button>`;
+  <div class="row-wrap">
+    <button class="game-row ${cls}" data-act="openGame" data-id="${esc(g.id)}">
+      <span class="gr-main">
+        <span class="gr-title">${esc(gameTitle(g))}</span>
+        <span class="gr-sub">${style} · ${g.status === 'over' ? 'Final' : `Round ${g.round + 1} of 4`} · ${date}</span>
+        ${g.results && g.results.length ? `<span class="gr-score">${(() => { const ti = E.teamIndexOf(g, me); return `You ${g.totals[ti].toLocaleString()} · ${g.teams.map((_, i) => i).filter((i) => i !== ti).map((i) => `${esc(teamNameFor(g, i))} ${g.totals[i].toLocaleString()}`).join(' · ')}`; })()}</span>` : ''}
+      </span>
+      <span class="gr-status ${cls}">${esc(status)}</span>
+    </button>
+    <button class="row-more" data-act="rowMenu" data-id="${esc(g.id)}" aria-label="Options for ${esc(gameTitle(g))}">⋯</button>
+  </div>`;
 }
 
 function finalLine(g) {
@@ -951,6 +1006,7 @@ function statusBanner(g) {
   const me = mySeat(g);
   if (g.status === 'spinning') return `<div class="banner">Spin the wheel to grab your cards for round ${g.round + 1}.</div>`;
   if (g.status === 'roundEnd') return `<div class="banner">Round ${g.round + 1} is over. <button class="link" data-act="showRound">See scores</button></div>`;
+  if (g.status === 'ended') return `<div class="banner">${esc(g.endedBy != null ? displayName(g, g.endedBy) : 'Someone')} ended this game early. It doesn’t count toward anyone’s record.</div>`;
   if (g.status === 'over') return `<div class="banner good">${esc(finalLine(g))} <button class="link" data-act="showRound">See scores</button></div>`;
   if (g.turn !== me) {
     const demoBtn = isDemo() && !g.practice ? ` <button class="link" data-act="demoSwitch" data-id="${esc(g.players[g.turn])}">Play as ${esc(firstName(nameOf(g, g.turn)))}</button>` : '';
@@ -1223,7 +1279,7 @@ function spinOverlay(g, me) {
     ${wheelSVG()}
     ${body}
     <ul class="spin-list">${others}</ul>
-    <button class="link center-link" data-act="goHome">Back to games</button>`;
+    <div class="center-links"><button class="link center-link" data-act="goHome">Back to games</button><button class="link center-link" data-act="endGame" data-id="${esc(g.id)}">End this game</button></div>`;
 }
 
 function teamNameFor(g, ti) {
@@ -1331,6 +1387,7 @@ function sheetLayer(sh) {
   else if (sh.type === 'settings') inner = settingsSheet(sh);
   else if (sh.type === 'gameMenu') inner = gameMenuSheet();
   else if (sh.type === 'history') inner = historySheet(sh);
+  else if (sh.type === 'rowMenu') inner = rowMenuSheet(sh);
   else if (sh.type === 'stats') inner = statsSheet();
   return {
     key: `${sh.type}:${sh.mode || ''}:${sh.profileId || ''}`,
@@ -1459,12 +1516,27 @@ function settingsSheet(sh = {}) {
     <button class="btn wide" data-act="closeSheet">Done</button>`;
 }
 
+function rowMenuSheet(sh) {
+  const g = S.games.find((x) => x.id === sh.gid);
+  if (!g) return '<div class="sheet-grab"></div><p>That game is gone.</p><button class="btn wide" data-act="closeSheet">Close</button>';
+  const live = g.status !== 'over' && g.status !== 'ended';
+  const mine = g.createdBy === (S.user && S.user.uid) || g.practice;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>${esc(gameTitle(g))}</h2>
+    <button class="menu-item" data-act="openGame" data-id="${esc(g.id)}">▶︎ Open game</button>
+    ${live ? `<button class="menu-item danger" data-act="endGame" data-id="${esc(g.id)}">⏹ End this game<small>Ends it for everyone. It won’t count in anyone’s history.</small></button>` : ''}
+    ${mine ? `<button class="menu-item danger" data-act="deleteGame" data-id="${esc(g.id)}">🗑 Delete game<small>Removes it completely, including from history.</small></button>` : ''}
+    <button class="btn wide" data-act="closeSheet">Cancel</button>`;
+}
+
 function gameMenuSheet() {
   return `
     <div class="sheet-grab"></div>
     <h2>Table options</h2>
     <button class="menu-item" data-act="tableTheme">🎨 Table &amp; cards<small>Felt and card backs for this game or all games, hand layout, sound</small></button>
     <button class="menu-item" data-act="rules">📖 House rules</button>
+    ${S.game && S.game.status !== 'over' && S.game.status !== 'ended' ? `<button class="menu-item danger" data-act="endGame" data-id="${esc(S.game.id)}">⏹ End this game<small>Ends it for everyone. It won’t count in anyone’s history.</small></button>` : ''}
     <button class="menu-item toggle" data-act="toggleSound" role="switch" aria-checked="${S.settings.sound}">
       <span>🔊 Sound effects</span><span class="switch ${S.settings.sound ? 'on' : ''}"><i></i></span>
     </button>
@@ -1759,12 +1831,25 @@ async function onClick(e) {
     case 'showRound': delete S.dismissedRound[g.id]; render(); break;
     case 'demoSwitch': S.spin = null; await S.backend.demoSwitchTo(id); break;
     case 'deleteGame':
-      S.sheet = { type: 'confirm', title: 'Delete this game?', body: 'Everyone in the game loses it. This can’t be undone.', yes: 'Delete game', danger: true, then: 'deleteGame' };
+      S.sheet = { type: 'confirm', title: 'Delete this game?', body: 'Everyone in the game loses it. This can’t be undone.', yes: 'Delete game', danger: true, then: 'deleteGame', gid: id || (g && g.id) };
       render(); break;
+    case 'endGame':
+      S.sheet = { type: 'confirm', title: 'End this game?', body: 'It ends for everyone and drops off Your games. It won’t count toward anyone’s record.', yes: 'End game', danger: true, then: 'endGame', gid: id || (g && g.id) };
+      render(); break;
+    case 'rowMenu': S.sheet = { type: 'rowMenu', gid: id }; render(); break;
     case 'confirmYes': {
+      const sh0 = S.sheet;
       const then = S.sheet && S.sheet.then;
       S.sheet = null;
-      if (then === 'deleteGame') { const gid = g.id; closeGame(); go('#/'); await B(gid).deleteGame(gid).catch((err) => toast(friendly(err), 'error')); }
+      const tgid = sh0 && sh0.gid;
+      if (then === 'deleteGame' && tgid) { if (S.game && S.game.id === tgid) closeGame(); go('#/'); await B(tgid).deleteGame(tgid).catch((err) => toast(friendly(err), 'error')); }
+      if (then === 'endGame' && tgid) {
+        try {
+          await B(tgid).act(tgid, { type: 'endGame' });
+          if (S.game && S.game.id === tgid) { S.spin = null; go('#/'); }
+          toast('Game ended');
+        } catch (err) { toast(friendly(err), 'error'); }
+      }
       if (then === 'resetDemo') { try { localStorage.removeItem('hf-demo-v1'); sessionStorage.clear(); } catch { /* ignore */ } location.reload(); }
       render(); break;
     }

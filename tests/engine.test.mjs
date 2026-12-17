@@ -281,6 +281,20 @@ test('reactions and rematch links', () => {
   void before;
 });
 
+test('any player can end a game early', () => {
+  let st = startGame(2);
+  st = E.apply(st, 1, { type: 'endGame' }).state;
+  assert.equal(st.g.status, 'ended');
+  assert.equal(st.g.endedBy, 1);
+  assert.throws(() => E.apply(st, 0, { type: 'draw' }), /isn’t in play/);
+  assert.throws(() => E.apply(st, 0, { type: 'endGame' }), /already finished/);
+  // works while spinning too
+  const players = ['a', 'b'];
+  let sp = { g: E.createGame({ id: 'y', players, names: { a: 'A', b: 'B' } }), hands: {}, stock: [], tally: {} };
+  sp = E.apply(sp, 0, { type: 'endGame' }).state;
+  assert.equal(sp.g.status, 'ended');
+});
+
 test('empty stock ends the round', () => {
   let st = startGame(2);
   st.stock = [];
