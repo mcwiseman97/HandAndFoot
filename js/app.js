@@ -256,12 +256,47 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBadge(); });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW registration failed', e));
+    // A newer version took over while the app was open: offer a reload.
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) { S.updateReady = true; render(); } });
+    // Look for updates whenever the app comes back to the front (at most once a minute).
+    let lastCheck = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || Date.now() - lastCheck < 60000) return;
+      lastCheck = Date.now();
+      navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
+    });
+    appVersion().then((v) => { S.appVersion = v; });
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data && e.data.type === 'open' && e.data.url) location.hash = new URL(e.data.url, location.href).hash;
     });
   }
   render();
+}
+
+// The installed app version, from the name of its saved-files cache (hf-v27 -> 27).
+async function appVersion() {
+  try {
+    const keys = 'caches' in window ? await caches.keys() : [];
+    const v = keys.filter((k) => /^hf-v\d+$/.test(k)).map((k) => Number(k.slice(4))).sort((a, b) => b - a)[0];
+    return v ? String(v) : '';
+  } catch { return ''; }
+}
+
+// Load the newest version of the app. The service worker is kept (unregistering it would
+// also turn off this phone's notifications): it's asked to update, the saved copies of
+// the app's files are cleared, and the page reloads from the network.
+async function getLatestVersion() {
+  toast('Getting the latest version…');
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) await Promise.race([reg.update(), wait(4000)]);
+    if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
+  } catch { /* reload anyway */ }
+  const url = new URL(location.href);
+  url.searchParams.set('v', String(Date.now()));
+  location.replace(url.toString());
 }
 
 async function refreshPush() {
@@ -546,6 +581,7 @@ function render() {
   document.body.dataset.view = !S.user ? 'who' : S.route.name;
   const animate = S.route.name === 'game' && S.game && !S.game.missing;
   const before = animate && regionCache.get('app') !== html ? captureRects() : null;
+  if (S.updateReady) html += '<button class="update-pill" data-act="getLatest">New version ready · Tap to update</button>';
   setRegion('app', html);
   if (before) playMoves(before);
   setLayer('sheet', S.sheet ? sheetLayer(S.sheet) : null);
@@ -1623,6 +1659,7 @@ function menuSheet() {
     <button class="menu-item" data-act="settings">🂠 Table &amp; cards<small>Felt color, card backs, sound, hand layout</small></button>
     <button class="menu-item" data-act="stats">📈 Your stats</button>
     <button class="menu-item" data-act="historyMenu">🏆 History<small>Head-to-head records against the people you play</small></button>
+    <button class="menu-item" data-act="getLatest">🔄 Get the latest version<small>Reloads the app with the newest update${S.appVersion ? ` · you have version ${esc(S.appVersion)}` : ''}</small></button>
     <button class="menu-item" data-act="changePin">🔑 Change my PIN</button>
     <button class="menu-item" data-act="signOut">⇄ Switch player</button>
     ${isDemo() ? '<button class="menu-item danger" data-act="resetDemo">Reset demo data</button>' : ''}
@@ -2212,7 +2249,7 @@ async function onClick(e) {
     case 'devTools': {
       if (!S.isAdmin) break;
       S.sheet = { type: 'devTools' };
-      if (!S.devVersion && 'caches' in window) caches.keys().then((k) => { S.devVersion = k.filter((x) => /^hf-/.test(x)).sort().pop() || 'not cached'; if (S.sheet && S.sheet.type === 'devTools') render(); }).catch(() => {});
+      if (!S.devVersion) appVersion().then((v) => { S.devVersion = v ? `version ${v}` : 'not cached'; if (S.sheet && S.sheet.type === 'devTools') render(); });
       render(); break;
     }
     case 'toggleDevPile': if (S.isAdmin) { S.settings.devPile = !S.settings.devPile; saveSettings(); devPileWatch(); } render(); break;
@@ -2298,15 +2335,8 @@ async function onClick(e) {
       try { await navigator.clipboard.writeText(JSON.stringify(rep, null, 2)); toast('Debug report copied', 'good'); } catch { toast('Couldn’t copy on this device.', 'error'); }
       break;
     }
-    case 'devRefresh': {
-      if (!S.isAdmin) break;
-      try {
-        if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
-        if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
-      } catch { /* reload anyway */ }
-      location.reload();
-      break;
-    }
+    case 'devRefresh': if (S.isAdmin) getLatestVersion(); break;
+    case 'getLatest': getLatestVersion(); break;
     case 'devCopy': {
       const cg = (S.sheet && S.sheet.gid && S.sheet.game) || S.game;
       if (!S.isAdmin || !cg) break;
