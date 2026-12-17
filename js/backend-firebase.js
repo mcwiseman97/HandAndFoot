@@ -32,20 +32,34 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
 
   let profile = null; // { uid, profileId, name }
   let pending = null; // name of a profile being created right now
+  let creating = false; // blocks a second tap on Create while the first is still running
   let authCb = () => {};
+  let authNotice = '';
+
+  // A sign-in only counts if it is the account the profile belongs to. Anything else
+  // (an extra account made for the same name) has none of the player's games.
+  async function profileOwner(pid) {
+    const snap = await F.getDocFromServer(doc(db, 'profiles', pid)).catch(() => getDoc(doc(db, 'profiles', pid)));
+    return snap.exists() ? snap.data() : null;
+  }
 
   async function loadProfile(user) {
     if (!user) return null;
     const pid = (user.email || '').split('@')[0];
     if (pending && pending.id === pid) return { uid: user.uid, profileId: pid, name: pending.name };
-    const snap = await getDoc(doc(db, 'profiles', pid));
-    const name = snap.exists() ? snap.data().name : pid;
-    return { uid: user.uid, profileId: pid, name };
+    const owner = await profileOwner(pid);
+    if (owner && owner.uid && owner.uid !== user.uid) {
+      authNotice = `Tap ${owner.name} and enter your PIN to get back to your games.`;
+      await A.signOut(auth).catch(() => {});
+      return null;
+    }
+    return { uid: user.uid, profileId: pid, name: owner ? owner.name : pid };
   }
 
   const api = {
     kind: 'firebase',
     async init() {},
+    takeAuthNotice() { const n = authNotice; authNotice = ''; return n; },
     onAuth(cb) {
       authCb = cb;
       return A.onAuthStateChanged(auth, async (user) => {
@@ -63,20 +77,52 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
       const id = slugify(name);
       if (!id) throw new FriendlyError('Enter a name.');
       if (!validPin(pin)) throw new FriendlyError('Your PIN needs 4 digits.');
-      const existing = await getDoc(doc(db, 'profiles', id));
-      if (existing.exists()) throw new FriendlyError('That name is already taken.');
-      pending = { id, name };
+      if (creating) throw new FriendlyError('Still setting up your profile…');
+      creating = true;
       try {
-        const cred = await A.createUserWithEmailAndPassword(auth, emailFor(id), passwordFor(id, pin));
-        await setDoc(doc(db, 'profiles', id), { name, uid: cred.user.uid, createdAt: Date.now() });
+        // Ask the server, never the phone's cache: a freshly installed app has an empty cache
+        // and would wrongly think the name is free.
+        let existing;
+        try {
+          existing = await F.getDocFromServer(doc(db, 'profiles', id));
+        } catch {
+          throw new FriendlyError('Can’t reach the game server. Check your connection and try again.');
+        }
+        if (existing.exists()) {
+          throw new FriendlyError(`${existing.data().name} is already on the list. Go back, tap the name and enter your PIN.`);
+        }
+        pending = { id, name };
+        let cred;
+        try {
+          cred = await A.createUserWithEmailAndPassword(auth, emailFor(id), passwordFor(id, pin));
+        } catch (e) {
+          if (e && e.code === 'auth/email-already-in-use') {
+            throw new FriendlyError(`${name} is already on the list. Go back, tap the name and enter your PIN.`);
+          }
+          throw e;
+        }
+        try {
+          await setDoc(doc(db, 'profiles', id), { name, uid: cred.user.uid, createdAt: Date.now() });
+        } catch {
+          // Someone else owns this name: remove the account we just made so it can't shadow theirs.
+          await cred.user.delete().catch(() => A.signOut(auth).catch(() => {}));
+          throw new FriendlyError(`${name} is already on the list. Go back, tap the name and enter your PIN.`);
+        }
         profile = { uid: cred.user.uid, profileId: id, name };
         authCb(profile);
       } finally {
         pending = null;
+        creating = false;
       }
     },
     async signIn(profileId, pin) {
-      await A.signInWithEmailAndPassword(auth, emailFor(profileId), passwordFor(profileId, pin));
+      const cred = await A.signInWithEmailAndPassword(auth, emailFor(profileId), passwordFor(profileId, pin));
+      const owner = await profileOwner(profileId).catch(() => null);
+      if (owner && owner.uid && owner.uid !== cred.user.uid) {
+        authNotice = '';
+        await A.signOut(auth).catch(() => {});
+        throw new FriendlyError('This name has a second sign-in that doesn’t match its games. Ask whoever set up the app to remove it.');
+      }
     },
     async signOut() {
       await A.signOut(auth);

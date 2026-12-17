@@ -232,6 +232,8 @@ async function boot() {
       refreshPush();
     }
     render();
+    const notice = S.backend.takeAuthNotice ? S.backend.takeAuthNotice() : '';
+    if (notice && !user) toast(notice, 'error');
   });
 
   window.addEventListener('hashchange', () => openRoute());
