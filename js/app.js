@@ -210,6 +210,9 @@ async function boot() {
   applySettings();
   S.practice = createPracticeBackend(() => S.user);
   document.addEventListener('pointerdown', unlockAudio, { once: true });
+  // iOS: block pinch/double-tap zoom gestures inside the app (Safari ignores maximum-scale).
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 
   unsubProfiles = S.backend.watchProfiles((list) => { S.profiles = list; S.profilesLoaded = true; render(); });
   S.backend.onAuth((user) => {
@@ -922,17 +925,24 @@ function gameView() {
   ${dockHTML(g)}`;
 }
 
+// "Hand" or "Foot" badge for where a player is playing from.
+function whereTag(c) {
+  if (!c) return '';
+  return c.inFoot ? '<span class="where foot" title="Playing from their foot">Foot</span>' : '<span class="where hand" title="Still in their hand">Hand</span>';
+}
+
 function seatChip(g, s) {
   const c = g.counts[s];
   const me = mySeat(g);
   const active = (g.status === 'playing' && g.turn === s) || (g.status === 'spinning' && g.spins[s] === undefined);
   const team = E.teamIndexOf(g, s);
   let sub = '—';
-  if (c) sub = c.inFoot ? `Foot · ${c.hand}` : `Hand · ${c.hand}`;
+  if (c) sub = `${c.hand} card${c.hand === 1 ? '' : 's'}${c.inFoot || g.players.length > 2 ? '' : ` · foot ${c.foot}`}`;
   if (g.status === 'spinning') sub = g.spins[s] === undefined ? 'Spinning…' : `Grabbed ${g.spins[s]}`;
+  const tag = g.status !== 'spinning' ? whereTag(c) : '';
   return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}" data-seat="${s}" style="--team:${SEAT_COLORS[team % 4]}">
     <span class="seat-dot"></span>
-    <span class="seat-name">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>
+    <span class="seat-name"><span class="seat-nm">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>${tag}</span>
     <span class="seat-sub ${c && c.inFoot ? 'in-foot' : ''}">${esc(sub)}</span>
   </div>`;
 }
@@ -1054,7 +1064,7 @@ function teamHTML(g, ti, mine) {
   return `
   <section class="team ${mine ? 'mine' : ''}" style="--team:${SEAT_COLORS[ti % 4]}">
     <header class="team-head">
-      <h2><span class="seat-dot"></span>${esc(label)}</h2>
+      <h2><span class="seat-dot"></span><span class="team-name">${esc(label)}</span>${g.status === 'playing' ? `<span class="team-where">${t.seats.map((st) => (t.seats.length > 1 ? `<span class="tw">${esc(st === me ? 'You' : firstName(nameOf(g, st)))} ${whereTag(g.counts[st])}</span>` : whereTag(g.counts[st]))).join('')}</span>` : ''}</h2>
       <span class="pill quiet">${onTable} on table${g.totals[ti] ? ` · ${g.totals[ti]} total` : ''}</span>
     </header>
     <div class="reqs">
