@@ -433,12 +433,18 @@ function showReaction(g) {
   if (r.s !== mySeat(g) && navigator.vibrate) navigator.vibrate(20);
 }
 
+// A reaction is an emoji, or a word naming a picture in icons/ (react-gulp.png).
+const PICTURE_REACTIONS = { gulp: 'Gulp' };
+function reactionHTML(e) {
+  return PICTURE_REACTIONS[e] ? `<img class="react-img" src="./icons/react-${e}.png" alt="${PICTURE_REACTIONS[e]}" draggable="false">` : esc(e);
+}
+
 // A reaction floats over the screen (fixed, so it shows wherever you've scrolled).
 function floatReaction(emoji, who) {
   const el = document.createElement('div');
   el.className = 'react-float';
   el.setAttribute('role', 'status');
-  el.innerHTML = `<span class="rf-emoji">${esc(emoji)}</span><span class="rf-who">${esc(who)}</span>`;
+  el.innerHTML = `<span class="rf-emoji">${reactionHTML(emoji)}</span><span class="rf-who">${esc(who)}</span>`;
   el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 60)}px`);
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 2900);
@@ -1035,7 +1041,7 @@ function gameView() {
     <button class="icon-btn sm" data-act="gameMenu" aria-label="Table options">⋯</button>
     <button class="pill" data-act="scores">Scores</button>
   </header>
-  ${S.reactOpen ? `<div class="react-bar" role="toolbar" aria-label="Reactions">${E.REACTIONS.map((e) => `<button data-act="react" data-e="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>` : ''}`;
+  ${S.reactOpen ? `<div class="react-bar" role="toolbar" aria-label="Reactions">${E.REACTIONS.map((e) => `<button data-act="react" data-e="${e}" aria-label="Send ${PICTURE_REACTIONS[e] || e}">${reactionHTML(e)}</button>`).join('')}</div>` : ''}`;
 
   const seats = `<div class="seats" style="grid-template-columns:repeat(${g.players.length}, minmax(0, 1fr))">${g.players.map((uid, s) => seatChip(g, s)).join('')}</div>`;
 

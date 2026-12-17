@@ -175,7 +175,8 @@ function touch(g, id) {
   if (!t.includes(id)) g.turnState.touched = [...t, id];
 }
 
-export const REACTIONS = ['👍', '👏', '😂', '😮', '😬', '😤', '🔥', '🙏', '👀', '🤯', '🤦', '🖕'];
+// Emoji, plus picture reactions named by a word (drawn from icons/react-<word>.png).
+export const REACTIONS = ['👍', '👏', '😂', '😮', '😬', '😤', '🔥', '🙏', '👀', '🤯', '🤦', '🖕', 'gulp'];
 
 function myHand(ctx) {
   const h = ctx.s.hands[ctx.seat];

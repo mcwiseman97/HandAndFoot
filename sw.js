@@ -1,5 +1,5 @@
 // Service worker: offline app shell + turn notifications.
-const VERSION = 'hf-v32';
+const VERSION = 'hf-v33';
 const SHELL = [
   './',
   './index.html',
@@ -21,6 +21,7 @@ const SHELL = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/badge-96.png',
+  './icons/react-gulp.png',
 ];
 
 self.addEventListener('install', (event) => {

@@ -888,3 +888,7 @@ body[data-view="game"] main.screen.game {
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
 }
 body[data-view="game"] .dock { position: relative; bottom: auto; flex: none; }
+/* Picture reactions */
+.react-img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; -webkit-user-drag: none; }
+.react-bar button .react-img { width: 32px; height: 32px; margin: auto; }
+.react-float .rf-emoji .react-img { width: 1.6em; height: 1.6em; }
