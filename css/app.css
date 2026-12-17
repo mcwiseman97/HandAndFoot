@@ -859,3 +859,5 @@ html, body, button, .pc, .hand, .meld, .stack { touch-action: manipulation; }
 .dev-players th { padding-bottom: 6px; }
 .dev-next { display: flex; align-items: center; justify-content: center; gap: 6px; margin: -6px 0 8px; font-size: .8rem; color: var(--muted); }
 .dev-next em { font-style: normal; opacity: .7; }
+button.seat { font: inherit; color: inherit; text-align: left; width: 100%; -webkit-appearance: none; appearance: none; touch-action: manipulation; }
+.peek-eye { font-size: .75rem; margin-left: 4px; opacity: .8; }

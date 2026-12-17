@@ -1025,12 +1025,15 @@ function seatChip(g, s) {
   if (c) sub = `${c.hand} card${c.hand === 1 ? '' : 's'}${c.inFoot || g.players.length > 2 ? '' : ` · foot ${c.foot}`}`;
   if (g.status === 'spinning') sub = g.spins[s] === undefined ? 'Spinning…' : `Grabbed ${g.spins[s]}`;
   const tag = g.status !== 'spinning' ? whereTag(c) : '';
-  const peek = S.isAdmin && S.settings.devPeek && s !== me && (g.status === 'playing' || g.status === 'spinning') ? ` data-act="peek" data-seat-peek="${s}" role="button" tabindex="0"` : '';
-  return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}${peek ? ' peekable' : ''}" data-seat="${s}"${peek} style="--team:${SEAT_COLORS[team % 4]}">
+  // Developer card peek: a real button (iPhone Safari ignores taps on plain elements).
+  const peek = S.isAdmin && S.settings.devPeek && s !== me && (g.status === 'playing' || g.status === 'spinning');
+  const tagName = peek ? 'button' : 'div';
+  const extra = peek ? ` type="button" data-act="peek" data-seat-peek="${s}" aria-label="See ${esc(firstName(nameOf(g, s)))}’s cards"` : '';
+  return `<${tagName} class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}${peek ? ' peekable' : ''}" data-seat="${s}"${extra} style="--team:${SEAT_COLORS[team % 4]}">
     <span class="seat-dot"></span>
-    <span class="seat-name"><span class="seat-nm">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>${tag}</span>
+    <span class="seat-name"><span class="seat-nm">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>${tag}${peek ? '<span class="peek-eye" aria-hidden="true">👁</span>' : ''}</span>
     <span class="seat-sub ${c && c.inFoot ? 'in-foot' : ''}">${esc(sub)}</span>
-  </div>`;
+  </${tagName}>`;
 }
 
 function statusBanner(g) {
@@ -1629,6 +1632,29 @@ function devToolsSheet() {
     <button class="menu-item" data-act="devRefresh">🔄 Load the newest version<small>Clears this device’s saved app files and reloads</small></button>
     <p class="muted sm">App version: ${esc(S.devVersion || '…')}</p>
     <button class="btn wide" data-act="closeSheet">Done</button>`;
+}
+
+function peekSheet(sh) {
+  const g = S.game;
+  if (!g) return '<div class="sheet-grab"></div><p>No game open.</p><button class="btn wide" data-act="closeSheet">Close</button>';
+  const name = nameOf(g, sh.seat);
+  const p = S.peek;
+  const row = (cards) => `<div class="peek-cards">${E.sortCards([...cards]).map((c) => cardHTML(c, { data: false, small: true, fid: false })).join('')}</div>`;
+  let body;
+  if (!p || p.loading) body = '<p class="muted">Loading…</p>';
+  else if (p.error) body = `<p class="muted">Can’t read this hand (${esc(p.error.code || p.error.message || 'error')}).</p>`;
+  else if (!p.hand) body = '<p class="muted">No cards dealt yet.</p>';
+  else {
+    const h = p.hand;
+    body = `
+      <h3 class="sheet-sub">${h.inFoot ? 'Foot (playing)' : 'Hand'} · ${h.hand.length}</h3>${row(h.hand)}
+      ${h.inFoot ? '' : `<h3 class="sheet-sub">Foot · ${(h.foot || []).length}</h3>${row(h.foot || [])}`}`;
+  }
+  return `
+    <div class="sheet-grab"></div>
+    <h2>${esc(firstName(name))}’s cards</h2>
+    ${body}
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
 }
 
 function handsHTML(g, hands) {
