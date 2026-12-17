@@ -199,7 +199,7 @@ async function boot() {
   try {
     if (configured) {
       const { createFirebaseBackend } = await import('./backend-firebase.js');
-      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled });
+      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled, notifyUrl: CONFIG.notifyUrl || '' });
     } else {
       S.backend = createDemoBackend();
     }
@@ -1613,7 +1613,7 @@ function menuSheet() {
   const pushLine = isDemo() || p.disabled
     ? ''
     : S.pushStatus === 'on'
-      ? '<div class="menu-item static">🔔 Turn alerts are on</div>'
+      ? '<button class="menu-item" data-act="disablePush">🔔 Turn alerts are on<small>Tap to turn them off on this device</small></button>'
       : `<button class="menu-item" data-act="enablePush" ${p.supported ? '' : 'disabled'}>🔔 Turn on turn alerts${p.supported ? '' : `<small>${esc(p.reason)}</small>`}</button>`;
   return `
     <div class="sheet-grab"></div>
@@ -2089,6 +2089,9 @@ async function onClick(e) {
     case 'resetDemo':
       S.sheet = { type: 'confirm', title: 'Reset demo data?', body: 'This deletes every demo player and game on this device.', yes: 'Reset', danger: true, then: 'resetDemo' };
       render(); break;
+    case 'disablePush':
+      try { S.pushStatus = await S.backend.push.disable(); toast('Turn alerts are off on this device'); } catch (err) { toast(friendly(err), 'error'); }
+      S.sheet = null; refreshPush(); break;
     case 'enablePush':
       try { S.pushStatus = await S.backend.push.enable(); toast('Turn alerts are on', 'good'); } catch (err) { toast(friendly(err), 'error'); }
       S.sheet = null; refreshPush(); break;

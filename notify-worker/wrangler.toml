@@ -1,0 +1,11 @@
+name = "handandfoot-notify"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+PROJECT_ID = "handandfoot-d76f4"
+APP_URL = "https://mcwiseman97.github.io/HandAndFoot/"
+ALLOWED_ORIGINS = "https://mcwiseman97.github.io,http://localhost:8765"
+
+# The Firebase service account key is a secret. Add it with:
+#   npx wrangler secret put FIREBASE_SA < ~/Downloads/<the-key-file>.json

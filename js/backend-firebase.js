@@ -13,7 +13,7 @@ const RESERVED = ['michael'];
 const emailFor = (profileId) => `${profileId}@players.example.com`;
 const passwordFor = (profileId, pin) => `hf-${pin}-${profileId}`;
 
-export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true } = {}) {
+export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true, notifyUrl = '' } = {}) {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
@@ -30,7 +30,26 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
   } catch {
     db = F.getFirestore(app);
   }
-  const { doc, collection, query, where, onSnapshot, runTransaction, setDoc, getDoc, deleteDoc, writeBatch, arrayUnion } = F;
+  const { doc, collection, query, where, onSnapshot, runTransaction, setDoc, getDoc, deleteDoc, writeBatch, arrayUnion, arrayRemove } = F;
+
+  // Tell the notification worker something happened in a game. It works out who to tell
+  // and makes sure each moment is only announced once, so it's fine to call often.
+  let pingTimer = null;
+  function pingNotify(gameId) {
+    if (!notifyUrl || !auth.currentUser) return;
+    clearTimeout(pingTimer);
+    pingTimer = setTimeout(async () => {
+      try {
+        const token = await auth.currentUser.getIdToken();
+        await fetch(`${notifyUrl.replace(/\/$/, '')}/notify`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ gameId }),
+          keepalive: true,
+        });
+      } catch (e) { console.warn('notify', e); }
+    }, 600);
+  }
 
   let profile = null; // { uid, profileId, name }
   let pending = null; // name of a profile being created right now
@@ -162,6 +181,7 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
       batch.set(doc(db, 'games', ref.id, 'secret', 'stock'), { cards: [] });
       batch.set(doc(db, 'games', ref.id, 'secret', 'tally'), {});
       await batch.commit();
+      pingNotify(ref.id);
       return ref.id;
     },
     async deleteGame(id) {
@@ -236,6 +256,7 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
         if (touched.stock) tx.set(sRef, { cards: state.stock });
         if (touched.tally) tx.set(tRef, state.tally);
       });
+      if (action.type !== 'react') pingNotify(id);
     },
     // Practice games are kept in the player's own account so they follow them between
     // Safari, the home-screen app and other devices.
@@ -269,6 +290,18 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
         await setDoc(doc(db, 'pushTokens', auth.currentUser.uid), { tokens: arrayUnion(token), updatedAt: Date.now() }, { merge: true });
         localStorage.setItem('hf-push-token', token);
         return 'on';
+      },
+      async disable() {
+        const token = localStorage.getItem('hf-push-token');
+        if (token && auth.currentUser) {
+          await setDoc(doc(db, 'pushTokens', auth.currentUser.uid), { tokens: arrayRemove(token), updatedAt: Date.now() }, { merge: true });
+        }
+        try {
+          const M = await import(`${SDK}/firebase-messaging.js`);
+          await M.deleteToken(M.getMessaging(app));
+        } catch { /* already gone */ }
+        localStorage.removeItem('hf-push-token');
+        return 'off';
       },
     },
   };

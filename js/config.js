@@ -13,9 +13,10 @@ export const firebaseConfig = {
 // Firebase console → Project settings → Cloud Messaging → Web Push certificates (public key).
 export const vapidKey = 'BBHurIl8fg3clir54wE8wwmV6JyObyaxM02VnuBMC7jGiUo1LmASYGw3obzc-5WDCFGgwy8XJw1Mhv1xfe0_KtU';
 
-// Closed-app push notifications need the Cloud Function in /functions, which needs Firebase's
-// pay-as-you-go (Blaze) plan. Set this to true after deploying it (see README).
-export const pushEnabled = false;
+// Turn notifications are sent by the Cloudflare Worker in /notify-worker (free plan).
+// Paste its address here after `npx wrangler deploy`; leave it empty to keep alerts off.
+export const notifyUrl = 'https://handandfoot-notify.mcwiseman97-apps.workers.dev';
+export const pushEnabled = Boolean(notifyUrl);
 
 export const appSettings = {
   title: 'Hand & Foot',
