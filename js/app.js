@@ -971,6 +971,7 @@ function gameView() {
   return `
   ${header}
   <main class="screen game ${myTurn ? 'my-turn' : ''}">
+    ${nextGameHTML(g)}
     ${seats}
     ${statusBanner(g)}
     ${tableHTML(g)}
@@ -984,6 +985,22 @@ function gameView() {
 function whereTag(c) {
   if (!c) return '';
   return c.inFoot ? '<span class="where foot" title="Playing from their foot">Foot</span>' : '<span class="where hand" title="Still in their hand">Hand</span>';
+}
+
+// Quick switch: jump to another game that's waiting on you.
+function nextGameHTML(g) {
+  const others = S.games
+    .filter((x) => x.id !== g.id && x.status !== 'over' && x.status !== 'ended' && isMyMove(x))
+    .sort((a, b) => (a.practice - b.practice) || (a.updatedAt || 0) - (b.updatedAt || 0));
+  if (!others.length) return '';
+  const n = others[0];
+  const what = n.status === 'spinning' ? 'Spin' : 'Your turn';
+  const mineHere = (g.status === 'playing' && g.turn === mySeat(g)) || (g.status === 'spinning' && g.spins[mySeat(g)] === undefined);
+  return `<button class="next-game ${mineHere ? 'quiet' : ''}" data-act="openGame" data-id="${esc(n.id)}">
+    <span class="ng-dot"></span>
+    <span class="ng-text"><b>${what}</b> ${esc(gameTitle(n).replace(/^With /, 'with '))}${others.length > 1 ? ` <span class="ng-more">+${others.length - 1} more</span>` : ''}</span>
+    <span class="ng-go">Go ›</span>
+  </button>`;
 }
 
 function seatChip(g, s) {
@@ -1270,7 +1287,7 @@ function spinOverlay(g, me) {
         <div>${perfect ? `Perfect grab! <b>+${E.SPIN_BONUS}</b> for your team.` : `You grabbed ${value}. You needed exactly ${E.SPIN_TARGET}.`}</div>
       </div>
       ${waiting
-        ? `<p class="muted center">Dealing once everyone has spun…</p>${demoNext ? `<button class="btn wide" data-act="demoSwitch" data-id="${esc(demoNext)}">Spin as ${esc(firstName(g.names[demoNext]))} (demo)</button>` : ''}`
+        ? `<p class="muted center">Dealing once everyone has spun…</p>${nextGameHTML(g)}${demoNext ? `<button class="btn wide" data-act="demoSwitch" data-id="${esc(demoNext)}">Spin as ${esc(firstName(g.names[demoNext]))} (demo)</button>` : ''}`
         : `<button class="btn primary big wide" data-act="closeSpin">See my cards</button>`}`;
   }
   return `

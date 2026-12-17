@@ -174,7 +174,7 @@ function touch(g, id) {
   if (!t.includes(id)) g.turnState.touched = [...t, id];
 }
 
-export const REACTIONS = ['👍', '👏', '😂', '😮', '😬', '😤', '🔥', '🙏'];
+export const REACTIONS = ['👍', '👏', '😂', '😮', '😬', '😤', '🔥', '🙏', '🖕'];
 
 function myHand(ctx) {
   const h = ctx.s.hands[ctx.seat];
