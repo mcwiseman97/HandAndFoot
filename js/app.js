@@ -434,7 +434,7 @@ function showReaction(g) {
 }
 
 // A reaction is an emoji, or a word naming a picture in icons/ (react-gulp.png).
-const PICTURE_REACTIONS = { gulp: 'Gulp', toolbox: 'Toolbox', sniff: 'Scratch and sniff' };
+const PICTURE_REACTIONS = { gulp: 'Gulp', toolbox: 'Toolbox' };
 function reactionHTML(e) {
   return PICTURE_REACTIONS[e] ? `<img class="react-img" src="./icons/react-${e}.png" alt="${PICTURE_REACTIONS[e]}" draggable="false">` : esc(e);
 }
