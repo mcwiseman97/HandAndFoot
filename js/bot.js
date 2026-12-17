@@ -2,7 +2,7 @@
 // the rules engine, so it can never make an illegal play.
 import * as E from './engine.js';
 
-const tryApply = (st, seat, action, rng) => {
+export const tryApply = (st, seat, action, rng) => {
   try {
     return E.apply(st, seat, action, rng).state;
   } catch (e) {
@@ -25,7 +25,7 @@ function rankCounts(hand) {
 
 // Lay down melds, add to melds, and (when the team can) work toward going out.
 // The bot keeps one unfinished meld per rank: cards of a rank it already has going join it.
-function joinOpen(state, seat, a) {
+export function joinOpen(state, seat, a) {
   const g = state.g;
   const team = g.teams[E.teamIndexOf(g, seat)];
   if (a.type === 'pickup' && a.target == null && team.down) {
@@ -43,7 +43,7 @@ function joinOpen(state, seat, a) {
   return a;
 }
 
-function playGreedy(start, seat, rng) {
+export function playGreedy(start, seat, rng) {
   let cur = start;
   const actions = [];
   const step = (a0) => {

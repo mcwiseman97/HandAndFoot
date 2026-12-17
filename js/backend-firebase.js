@@ -188,6 +188,22 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
     adminWatchGame(id, cb) {
       return onSnapshot(doc(db, 'games', id), (d) => cb(d.exists() ? d.data() : null), (err) => { console.error(err); cb(null, err); });
     },
+    // Everything about a game, straight from the server (developer accounts only).
+    async devFullState(id) {
+      const gs = await F.getDocFromServer(doc(db, 'games', id));
+      if (!gs.exists()) return null;
+      const g = { ...gs.data(), id };
+      const hands = {};
+      await Promise.all(g.players.map(async (uid, i) => {
+        const h = await F.getDocFromServer(doc(db, 'games', id, 'hands', uid));
+        if (h.exists()) hands[i] = h.data();
+      }));
+      const [st, ta] = await Promise.all([
+        F.getDocFromServer(doc(db, 'games', id, 'secret', 'stock')),
+        F.getDocFromServer(doc(db, 'games', id, 'secret', 'tally')),
+      ]);
+      return { g, hands, stock: st.exists() ? st.data().cards || [] : [], tally: ta.exists() ? ta.data() : {} };
+    },
     async peekStock(id) {
       const snap = await getDoc(doc(db, 'games', id, 'secret', 'stock'));
       return snap.exists() ? snap.data().cards || [] : [];

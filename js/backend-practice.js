@@ -91,6 +91,7 @@ export function createPracticeBackend(getUser, sync = null) {
     watchGame(id, cb) {
       return watch(() => { const s = read(); cb(s.games[id] ? clone(s.games[id]) : null); });
     },
+    async devFullState(id) { return api.fullState(id); },
     async peekStock(id) { const s = read(); return (s && s.stock[id]) || []; },
     watchHand(id, uid, cb) {
       return watch(() => { const s = read(); cb(s.hands[id] && s.hands[id][uid] ? clone(s.hands[id][uid]) : null); });

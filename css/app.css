@@ -861,3 +861,14 @@ html, body, button, .pc, .hand, .meld, .stack { touch-action: manipulation; }
 .dev-next em { font-style: normal; opacity: .7; }
 button.seat { font: inherit; color: inherit; text-align: left; width: 100%; -webkit-appearance: none; appearance: none; touch-action: manipulation; }
 .peek-eye { font-size: .75rem; margin-left: 4px; opacity: .8; }
+/* Auto play (developer accounts only) */
+.table { position: relative; }
+.auto-btn { position: absolute; left: 8px; top: 8px; z-index: 2; border: 1px solid var(--line-strong, rgba(255,255,255,.25)); background: rgba(0,0,0,.25); color: inherit; font: inherit; font-size: .75rem; font-weight: 700; padding: 4px 9px; border-radius: 999px; touch-action: manipulation; }
+.auto-btn.on { background: var(--gold, #d9b25b); color: #1b1407; border-color: transparent; }
+.auto-steps { margin: 4px 0 10px; padding-left: 20px; }
+.auto-steps li { margin: 4px 0; }
+.auto-discards { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.auto-dc { border: 2px solid transparent; background: none; padding: 2px; border-radius: 8px; }
+.auto-dc.on { border-color: var(--gold, #d9b25b); }
+.seg4 { display: grid; grid-template-columns: repeat(4, 1fr); }
+.seg4 button { font-size: .8rem; padding-left: 4px; padding-right: 4px; }

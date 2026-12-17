@@ -128,6 +128,14 @@ export function createDemoBackend() {
     watchGame(id, cb) {
       return watch(() => { const s = read(); cb(s && s.games[id] ? clone(s.games[id]) : null); });
     },
+    async devFullState(id) {
+      const s = read();
+      const g = s && s.games[id];
+      if (!g) return null;
+      const hands = {};
+      g.players.forEach((uid, i) => { if (s.hands[id] && s.hands[id][uid]) hands[i] = s.hands[id][uid]; });
+      return clone({ g, hands, stock: s.stock[id] || [], tally: s.tally[id] || {} });
+    },
     async peekStock(id) { const s = read(); return (s && s.stock[id]) || []; },
     watchHand(id, uid, cb) {
       return watch(() => { const s = read(); cb(s && s.hands[id] && s.hands[id][uid] ? clone(s.hands[id][uid]) : null); });

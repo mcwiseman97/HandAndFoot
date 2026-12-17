@@ -7,6 +7,7 @@ import { createDemoBackend } from './backend-demo.js';
 import { wheelSVG, spinTo, restOn } from './wheel.js';
 import { createPracticeBackend, isPracticeId } from './backend-practice.js';
 import { planTurn, BOT_UID } from './bot.js';
+import { planAutoTurn, LEVELS } from './advisor.js';
 import { sfx, setSoundEnabled, unlockAudio } from './sound.js';
 
 // Player settings kept on this device.
@@ -69,6 +70,10 @@ export const BACKS = [
 const S = {
   backend: null,
   isAdmin: false, // developer tools; set from the server, never from local settings
+  devAuto: {}, // game id -> Auto mode on (developer accounts only)
+  devAutoPlan: null,
+  devAutoRun: null,
+  devAutoSkip: null,
   user: null,
   authReady: false,
   profiles: [],
@@ -290,6 +295,7 @@ function openRoute() {
       render();
       if (g && isPracticeId(wantGame)) driveBot(wantGame);
       if (g && S.isAdmin && S.settings.devPile && (!S.devPileCards || S.devPileCards.gid !== wantGame || S.devPileCards.seq !== g.seq)) devPileWatch();
+      if (S.isAdmin) devAutoSoon();
     });
     unsubHand = B(wantGame).watchHand(wantGame, S.user.uid, (h) => {
       if (h && S.hand) {
@@ -302,6 +308,7 @@ function openRoute() {
       S.hand = h;
       for (const c of [...S.sel]) if (!h || !h.hand.includes(c)) S.sel.delete(c);
       render();
+      if (S.isAdmin) devAutoSoon();
     });
   }
   if (S.route.name === 'new') resetNewGame();
@@ -1076,6 +1083,7 @@ function tableHTML(g) {
   const frozen = top && (E.isWild(top) || E.isThree(top));
   return `
   <section class="table">
+    ${devAutoBtn(g)}
     <button class="stack stock ${myDraw ? 'ready' : ''}" data-act="draw" ${myDraw ? '' : 'disabled'} aria-label="Draw 2 from the stock, ${g.stockCount ?? 0} left">
       <span class="stack-cards">${stockLayers}${backHTML('stock-top')}</span>
       <span class="stack-label">${myDraw ? 'Draw 2' : `${g.stockCount ?? 0} left`}</span>
@@ -1093,6 +1101,110 @@ function devPileHTML(g) {
   const p = S.devPileCards;
   const cards = p && p.gid === g.id ? p.cards : null;
   return `<div class="dev-next"><span>Next draw</span>${cards ? (cards.length ? cards.map((c) => cardHTML(c, { data: false, mini: true, fid: false })).join('') : '<em>empty</em>') : '<em>…</em>'}</div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Auto play (developer accounts only): plans each of my turns with full knowledge of the
+// game, waits for my approval, then plays it at a human pace.
+// ---------------------------------------------------------------------------
+function devAutoBtn(g) {
+  if (!S.isAdmin || mySeat(g) < 0 || g.status === 'over' || g.status === 'ended') return '';
+  const on = !!S.devAuto[g.id];
+  const label = S.devAutoRun && S.devAutoRun.gid === g.id ? 'Stop' : on ? 'Auto on' : 'Auto';
+  return `<button class="auto-btn ${on ? 'on' : ''}" data-act="devAuto" aria-pressed="${on}">${label}</button>`;
+}
+
+let devAutoTimer = null;
+function devAutoSoon(ms = 700) { clearTimeout(devAutoTimer); devAutoTimer = setTimeout(devAutoTick, ms); }
+
+async function devAutoTick() {
+  const g = S.game;
+  if (!S.isAdmin || !g || g.missing || !S.devAuto[g.id] || S.devAutoRun || S.devAutoBusy) return;
+  const me = mySeat(g);
+  const myTurn = g.status === 'playing' && g.turn === me;
+  if (!myTurn) {
+    if (S.devAutoSkip === g.id) S.devAutoSkip = null;
+    if (S.devAutoPlan && S.devAutoPlan.gid === g.id) {
+      S.devAutoPlan = null;
+      if (S.sheet && S.sheet.type === 'autoPlan') { S.sheet = null; render(); }
+    }
+    return;
+  }
+  if (S.devAutoSkip === g.id) return;
+  if (S.devAutoPlan && S.devAutoPlan.gid === g.id && S.devAutoPlan.seq === g.seq) return;
+  if (S.sheet && S.sheet.type !== 'autoPlan') return; // don't cover another sheet
+  S.devAutoBusy = true;
+  try {
+    const full = await B(g.id).devFullState(g.id);
+    const now = S.game;
+    if (!full || !now || now.id !== g.id || full.g.seq !== now.seq) { devAutoSoon(); return; }
+    await wait(30); // let the screen paint before thinking
+    const plan = planAutoTurn(full, me, S.settings.devAutoLevel || 'high');
+    if (!plan) { S.devAutoSkip = g.id; toast('Auto has no plan for this turn. Play it yourself.'); return; }
+    if (!S.game || S.game.seq !== plan.seq) { devAutoSoon(); return; }
+    S.devAutoPlan = { ...plan, gid: g.id };
+    S.sheet = { type: 'autoPlan' };
+    render();
+  } catch (e) {
+    console.warn('auto plan failed', e);
+    S.devAutoSkip = g.id;
+    toast('Auto couldn’t plan this turn. Play it yourself.', 'error');
+  } finally {
+    S.devAutoBusy = false;
+  }
+}
+
+function autoPlanSheet() {
+  const p = S.devAutoPlan;
+  const g = S.game;
+  if (!p || !g) return '<div class="sheet-grab"></div><p class="muted">Thinking…</p>';
+  const lv = LEVELS[S.settings.devAutoLevel || 'high'] || LEVELS.high;
+  const chosen = p.discards.find((d) => d.card === p.discard);
+  const first = p.steps[0];
+  const steps = [];
+  if (first && (first.type === 'draw' || first.type === 'pickup')) steps.push(p.reasons[0]);
+  for (const l of p.meldLines) steps.push(l.charAt(0).toUpperCase() + l.slice(1));
+  if (p.goesOut) steps.push('Go out and end the round.');
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Auto’s plan <span class="muted sm">${esc(lv.label)}</span></h2>
+    <ol class="auto-steps">${steps.map((t) => `<li>${esc(t)}</li>`).join('')}${p.discard ? `<li>Discard ${esc(E.face(p.discard))}.</li>` : ''}</ol>
+    ${p.reasons[1] ? `<p class="muted sm">${esc(p.reasons[1])}</p>` : ''}
+    ${p.discard ? `
+    <h3 class="sheet-sub">Discard</h3>
+    <div class="auto-discards">${p.discards.map((d) => `<button class="auto-dc ${d.card === p.discard ? 'on' : ''}" data-act="autoDiscard" data-v="${esc(d.card)}" aria-pressed="${d.card === p.discard}">${cardHTML(d.card, { data: false, mini: true, fid: false })}</button>`).join('')}</div>
+    <p class="muted sm">${chosen ? esc(chosen.after) : ''}</p>` : ''}
+    <button class="btn primary wide" data-act="autoApprove">Approve and play</button>
+    <button class="btn ghost wide" data-act="autoSkip">I’ll play this turn</button>`;
+}
+
+// A human-looking pause: mostly in range, now and then a longer think.
+const humanPause = (lo, hi) => lo + Math.random() * (hi - lo) + (Math.random() < 0.15 ? 1500 + Math.random() * 2500 : 0);
+
+async function runAutoPlan() {
+  const p = S.devAutoPlan;
+  const g = S.game;
+  if (!p || !g || p.gid !== g.id) return;
+  if (g.seq !== p.seq) { S.devAutoPlan = null; S.sheet = null; render(); devAutoSoon(100); return; }
+  S.sheet = null;
+  S.sel.clear();
+  const steps = [...p.steps, ...(p.discard ? [{ type: 'discard', card: p.discard }] : [])];
+  const run = { gid: g.id, stop: false };
+  S.devAutoRun = run;
+  render();
+  try {
+    for (const a of steps) {
+      const pause = a.type === 'draw' || a.type === 'pickup' ? humanPause(1300, 3400) : a.type === 'discard' ? humanPause(1800, 4200) : humanPause(1100, 2900);
+      await wait(pause);
+      if (run.stop || !S.game || S.game.id !== run.gid) { toast('Auto stopped. Finish this turn yourself.'); break; }
+      const ok = await act(a, { quiet: true });
+      if (!ok) { toast('Auto stopped. Finish this turn yourself.', 'error'); break; }
+    }
+  } finally {
+    S.devAutoRun = null;
+    S.devAutoPlan = null;
+    render();
+  }
 }
 
 function devPileWatch() {
@@ -1445,6 +1557,7 @@ function sheetLayer(sh) {
   else if (sh.type === 'peek' && S.isAdmin) inner = peekSheet(sh);
   else if (sh.type === 'devInfo' && S.isAdmin) inner = devInfoSheet(sh);
   else if (sh.type === 'devTools' && S.isAdmin) inner = devToolsSheet();
+  else if (sh.type === 'autoPlan' && S.isAdmin) inner = autoPlanSheet();
   else if (sh.type === 'devGames' && S.isAdmin) inner = devGamesSheet(sh);
   else if (sh.type === 'devPlayers' && S.isAdmin) inner = devPlayersSheet(sh);
   return {
@@ -1615,6 +1728,10 @@ function devToolsSheet() {
     ${devToggle('toggleDevPile', !!st.devPile, 'Show the next draw', 'Puts the next two cards of the draw pile under it on the table.')}
     ${devToggle('toggleDevLog', !!st.devLog, 'Longer game log', 'Shows every recent move in the game, not just the last turn.')}
     ${g ? '<button class="menu-item" data-act="devInfo">🔎 This game<small>ID, draw pile order, every hand, raw data</small></button>' : ''}
+    <h3 class="sheet-sub">Auto play</h3>
+    <p class="muted sm">Tap Auto next to the draw pile in a game. On each of your turns it plans the whole turn using every hand and the real draw order, waits for your OK, then plays it at a human pace.</p>
+    <div class="seg seg4" role="radiogroup" aria-label="Auto accuracy">${Object.entries(LEVELS).map(([k, v]) => `<button class="${(st.devAutoLevel || 'high') === k ? 'on' : ''}" data-act="setAutoLevel" data-v="${k}" role="radio" aria-checked="${(st.devAutoLevel || 'high') === k}">${v.label}</button>`).join('')}</div>
+    <p class="muted sm">${esc({ low: 'About as good as Rook. Plenty of ordinary choices.', medium: 'Usually smart, with the odd slip.', mediumHigh: 'Strong. Wins most games, but not every move is the best one.', high: 'The best move every time.' }[st.devAutoLevel || 'high'])}</p>
     ${practice ? `
     <h3 class="sheet-sub">Practice game</h3>
     ${devToggle('toggleBotPause', !!S.devBotPaused, 'Pause Rook', 'Rook waits until you turn this off.')}
@@ -1952,7 +2069,9 @@ async function onClick(e) {
     case 'goNew': go('#/new'); break;
     case 'openGame': go(`#/g/${id}`); break;
     case 'menu': S.sheet = { type: 'menu' }; render(); break;
-    case 'closeSheet': S.sheet = null; render(); break;
+    case 'closeSheet':
+      if (S.sheet && S.sheet.type === 'autoPlan') { S.devAutoSkip = S.game && S.game.id; S.devAutoPlan = null; }
+      S.sheet = null; render(); if (S.isAdmin) devAutoSoon(400); break;
     case 'scores': S.sheet = { type: 'scores' }; render(); break;
     case 'iosInstall': S.sheet = { type: 'ios' }; render(); break;
     case 'dismissInstall': localStorage.setItem('hf-install-dismissed', '1'); render(); break;
@@ -2094,6 +2213,21 @@ async function onClick(e) {
       render(); break;
     }
     case 'toggleDevPile': if (S.isAdmin) { S.settings.devPile = !S.settings.devPile; saveSettings(); devPileWatch(); } render(); break;
+    case 'devAuto': {
+      if (!S.isAdmin || !g) break;
+      if (S.devAutoRun) { S.devAutoRun.stop = true; render(); break; }
+      S.devAuto[g.id] = !S.devAuto[g.id];
+      S.devAutoSkip = null;
+      S.devAutoPlan = null;
+      if (S.sheet && S.sheet.type === 'autoPlan') S.sheet = null;
+      render();
+      if (S.devAuto[g.id]) devAutoSoon(50);
+      break;
+    }
+    case 'autoApprove': if (S.isAdmin) runAutoPlan(); break;
+    case 'autoSkip': S.devAutoSkip = S.game && S.game.id; S.devAutoPlan = null; S.sheet = null; render(); break;
+    case 'autoDiscard': if (S.devAutoPlan) { S.devAutoPlan.discard = el.dataset.v; render(); } break;
+    case 'setAutoLevel': if (S.isAdmin && LEVELS[el.dataset.v]) { S.settings.devAutoLevel = el.dataset.v; saveSettings(); render(); } break;
     case 'toggleDevLog': if (S.isAdmin) { S.settings.devLog = !S.settings.devLog; saveSettings(); } render(); break;
     case 'toggleBotPause': {
       if (!S.isAdmin) break;
