@@ -1102,7 +1102,7 @@ function statusBanner(g) {
   const recap = g.phase === 'draw' && lt && lt.seat !== me && lt.lines && lt.lines.length
     ? `<div class="recap"><b>${esc(firstName(nameOf(g, lt.seat)))}</b> ${esc(lt.lines.join(' · '))}</div>` : '';
   const ready = E.requirements(team).met && S.hand && S.hand.inFoot;
-  if (g.phase === 'draw') return `<div class="banner mine">${recap}<strong>Your turn.</strong> Draw 2, or select two matching cards and tap the pile.</div>`;
+  if (g.phase === 'draw') return `<div class="banner mine">${recap}<strong>Your turn.</strong> Draw 2, or tap the pile to pick it up if you hold two of its top card.</div>`;
   if (ready) return `<div class="banner good"><strong>You can go out!</strong> Your team has all its books. Play or discard every card left in your foot to end the round.</div>`;
   if (!team.down) return `<div class="banner mine"><strong>Your turn.</strong> Lay down ${g.mins[g.round]}+ points to go down, or discard to end your turn.</div>`;
   return `<div class="banner mine"><strong>Your turn.</strong> Tap cards, then a meld to add them. Cards with a gold dot fit a meld you already have. Discard one card to finish.</div>`;
@@ -1261,11 +1261,17 @@ function devPileWatch() {
   }).catch(() => {});
 }
 
-function canPickup(g, top) {
-  if (E.isWild(top) || E.isThree(top)) return false;
+// The two naturals that would pick up the pile: the selected pair if it matches,
+// otherwise the first two matching naturals in the hand. Null if there aren't two.
+function pickupPair(g, top) {
+  if (!top || E.isWild(top) || E.isThree(top)) return null;
+  const match = (c) => !E.isWild(c) && E.rank(c) === E.rank(top);
   const sel = [...S.sel];
-  return sel.length === 2 && sel.every((c) => !E.isWild(c) && E.rank(c) === E.rank(top));
+  if (sel.length === 2 && sel.every(match)) return sel;
+  const mine = S.hand ? S.hand.hand.filter(match) : [];
+  return mine.length >= 2 ? mine.slice(0, 2) : null;
 }
+const canPickup = (g, top) => !!pickupPair(g, top);
 
 function meldAccepts(m, sel) {
   if (!sel.length) return false;
@@ -1592,6 +1598,7 @@ function sheetLayer(sh) {
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
   else if (sh.type === 'sameRank') inner = sameRankSheet(sh);
+  else if (sh.type === 'pickupConfirm') inner = pickupConfirmSheet(sh);
   else if (sh.type === 'rules') inner = rulesSheet();
   else if (sh.type === 'settings') inner = settingsSheet(sh);
   else if (sh.type === 'gameMenu') inner = gameMenuSheet();
@@ -2061,6 +2068,28 @@ async function doPickup(g, naturals, target) {
   return ok;
 }
 
+function pickupConfirmSheet(sh) {
+  const g = S.game;
+  const top = g && g.pile[g.pile.length - 1];
+  if (!g || !top) return '<div class="sheet-grab"></div><p class="muted">The pile is empty.</p><button class="btn wide" data-act="closeSheet">Close</button>';
+  const taken = g.pile.slice(-E.PICKUP_COUNT).reverse();
+  const rn = E.rankName(E.rank(top));
+  const me = mySeat(g);
+  const team = g.teams[E.teamIndexOf(g, me)];
+  const open = team.down ? E.openMeldOf(team.melds, E.rank(top)) : null;
+  const where = open ? `go on your ${rn}` : 'start a new meld';
+  const downNote = team.down ? '' : `<p class="muted sm">Your team isn’t down yet, so you’ll need ${E.minFor(g)} points in melds this turn. If you can’t make it, you can put the pile back.</p>`;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Pick up the pile?</h2>
+    <p class="muted">You’ll take ${taken.length === 1 ? 'the top card' : `the top ${taken.length} cards`}. The ${esc(E.face(top))} and your two ${esc(rn)} (${esc(sh.pair.map(E.face).join(' '))}) ${where}${taken.length > 1 ? `, and the other ${taken.length - 1} go into your hand` : ''}.</p>
+    <div class="peek-cards">${taken.map((c) => cardHTML(c, { data: false, small: true, fid: false })).join('')}</div>
+    ${downNote}
+    <button class="btn primary wide" data-act="pickupGo">Pick up ${taken.length} ${taken.length === 1 ? 'card' : 'cards'}</button>
+    <button class="btn ghost wide" data-act="drawInstead">Draw 2 instead</button>
+    <button class="btn ghost wide" data-act="closeSheet">Cancel</button>`;
+}
+
 function sameRankSheet(sh) {
   const rn = E.rankName(sh.r);
   const what = sh.kind === 'pickup' ? 'The pile’s top card and your two' : `These ${sh.cards.length === 1 ? 'card' : 'cards'}`;
@@ -2180,18 +2209,28 @@ async function onClick(e) {
         if (a === 'pile' && top) toast(`Top of the pile: ${E.face(top)} · ${g.pile.length} cards`);
         break;
       }
-      if (!top) { toast('The pile is empty.'); break; }
-      if (!canPickup(g, top)) {
-        toast(E.isWild(top) || E.isThree(top) ? `You can’t pick up a ${E.isThree(top) ? '3' : 'wild'}.` : `Select two natural ${E.rankName(E.rank(top))} first.`, 'error');
+      if (!top) { toast('The pile is empty. Tap the draw pile to draw 2.'); break; }
+      const pair = pickupPair(g, top);
+      if (!pair) {
+        toast(E.isWild(top) || E.isThree(top)
+          ? `The pile is frozen: you can’t pick it up with a ${E.isThree(top) ? '3' : 'wild card'} on top. Tap the draw pile to draw 2.`
+          : `To pick up the pile you need two natural ${E.rankName(E.rank(top))} in your hand. Tap the draw pile to draw 2.`, 'error');
         break;
       }
-      {
-        const open = openMeldFor(g, E.rank(top), true);
-        if (open) { S.sheet = { type: 'sameRank', kind: 'pickup', r: E.rank(top), meldId: open.id, n: open.cards.length, cards: [...S.sel] }; render(); break; }
-      }
-      await doPickup(g, [...S.sel], null);
+      S.sheet = { type: 'pickupConfirm', pair };
       render(); break;
     }
+    case 'pickupGo': {
+      const sh = S.sheet;
+      const top = g && g.pile[g.pile.length - 1];
+      if (!sh || sh.type !== 'pickupConfirm' || !top) { S.sheet = null; render(); break; }
+      S.sheet = null;
+      const open = openMeldFor(g, E.rank(top), true);
+      if (open) { S.sheet = { type: 'sameRank', kind: 'pickup', r: E.rank(top), meldId: open.id, n: open.cards.length, cards: sh.pair }; render(); break; }
+      await doPickup(g, sh.pair, null);
+      render(); break;
+    }
+    case 'drawInstead': S.sheet = null; render(); await (async () => { if (await act({ type: 'draw' })) S.sel.clear(); })(); render(); break;
     case 'newMeld': {
       const sel = [...S.sel];
       const nat = sel.filter((c) => !E.isWild(c));
