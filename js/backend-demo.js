@@ -128,6 +128,7 @@ export function createDemoBackend() {
     watchGame(id, cb) {
       return watch(() => { const s = read(); cb(s && s.games[id] ? clone(s.games[id]) : null); });
     },
+    async peekStock(id) { const s = read(); return (s && s.stock[id]) || []; },
     watchHand(id, uid, cb) {
       return watch(() => { const s = read(); cb(s && s.hands[id] && s.hands[id][uid] ? clone(s.hands[id][uid]) : null); });
     },

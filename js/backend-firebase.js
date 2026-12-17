@@ -8,6 +8,8 @@ const SDK = `https://www.gstatic.com/firebasejs/${V}`;
 
 // Players sign in with name + 4-digit PIN. Firebase Auth needs an email and a 6+ character
 // password, so both are derived from the player's name. No email is ever sent.
+// Names nobody else can register, in any spacing or punctuation (the security rules agree).
+const RESERVED = ['michael'];
 const emailFor = (profileId) => `${profileId}@players.example.com`;
 const passwordFor = (profileId, pin) => `hf-${pin}-${profileId}`;
 
@@ -49,8 +51,9 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
     if (pending && pending.id === pid) return { uid: user.uid, profileId: pid, name: pending.name };
     const owner = await profileOwner(pid);
     if (owner && owner.uid && owner.uid !== user.uid) {
+      // Signed in to an extra account for a name that belongs to someone else: remove it.
       authNotice = `Tap ${owner.name} and enter your PIN to get back to your games.`;
-      await A.signOut(auth).catch(() => {});
+      await user.delete().catch(() => A.signOut(auth).catch(() => {}));
       return null;
     }
     return { uid: user.uid, profileId: pid, name: owner ? owner.name : pid };
@@ -77,6 +80,8 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
       const id = slugify(name);
       if (!id) throw new FriendlyError('Enter a name.');
       if (!validPin(pin)) throw new FriendlyError('Your PIN needs 4 digits.');
+      if (!/^[A-Za-z0-9][A-Za-z0-9 .'’-]*$/.test(name)) throw new FriendlyError('Use plain letters and numbers for your name.');
+      if (RESERVED.includes(id)) throw new FriendlyError('That name is already taken.');
       if (creating) throw new FriendlyError('Still setting up your profile…');
       creating = true;
       try {
@@ -116,12 +121,18 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
       }
     },
     async signIn(profileId, pin) {
-      const cred = await A.signInWithEmailAndPassword(auth, emailFor(profileId), passwordFor(profileId, pin));
-      const owner = await profileOwner(profileId).catch(() => null);
-      if (owner && owner.uid && owner.uid !== cred.user.uid) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const cred = await A.signInWithEmailAndPassword(auth, emailFor(profileId), passwordFor(profileId, pin));
+        const owner = await profileOwner(profileId).catch(() => null);
+        if (!owner || !owner.uid || owner.uid === cred.user.uid) return;
+        // This is an extra account made for a name that already belongs to someone. It owns
+        // nothing, so remove it and sign in again, which reaches the real account.
         authNotice = '';
-        await A.signOut(auth).catch(() => {});
-        throw new FriendlyError('This name has a second sign-in that doesn’t match its games. Ask whoever set up the app to remove it.');
+        const removed = await cred.user.delete().then(() => true).catch(() => false);
+        if (!removed) await A.signOut(auth).catch(() => {});
+        if (!removed || attempt === 1) {
+          throw new FriendlyError('This name has a second sign-in that doesn’t match its games. Ask whoever set up the app to remove it.');
+        }
       }
     },
     async signOut() {
@@ -166,8 +177,23 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
     watchGame(id, cb) {
       return onSnapshot(doc(db, 'games', id), (s) => cb(s.exists() ? s.data() : null), (err) => { console.error(err); cb(null); });
     },
+    // Developer tools: true only for accounts listed in /admins (readable by that account only).
+    async checkAdmin(uid) {
+      try { return (await getDoc(doc(db, 'admins', uid))).exists(); } catch { return false; }
+    },
+    // Every game in the database (the security rules only allow this for developer accounts).
+    adminWatchGames(cb) {
+      return onSnapshot(collection(db, 'games'), (qs) => cb(qs.docs.map((d) => d.data())), (err) => { console.error(err); cb(null, err); });
+    },
+    adminWatchGame(id, cb) {
+      return onSnapshot(doc(db, 'games', id), (d) => cb(d.exists() ? d.data() : null), (err) => { console.error(err); cb(null, err); });
+    },
+    async peekStock(id) {
+      const snap = await getDoc(doc(db, 'games', id, 'secret', 'stock'));
+      return snap.exists() ? snap.data().cards || [] : [];
+    },
     watchHand(id, uid, cb) {
-      return onSnapshot(doc(db, 'games', id, 'hands', uid), (s) => cb(s.exists() ? s.data() : null), (err) => console.error(err));
+      return onSnapshot(doc(db, 'games', id, 'hands', uid), (s) => cb(s.exists() ? s.data() : null), (err) => { console.error(err); cb(null, err); });
     },
     async act(id, action) {
       const uid = auth.currentUser && auth.currentUser.uid;

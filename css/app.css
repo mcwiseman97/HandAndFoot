@@ -837,3 +837,25 @@ html, body, button, .pc, .hand, .meld, .stack { touch-action: manipulation; }
 .ng-more { font-size: .74rem; color: var(--brass-1); }
 .ng-go { flex: none; font-weight: 750; font-size: .84rem; color: #2b1d03; padding: 6px 12px; border-radius: 999px; background: linear-gradient(180deg, var(--brass-1), var(--brass-2)); }
 .next-game.quiet .ng-go { background: rgba(255,255,255,.12); color: var(--text); }
+
+/* Developer tools (admin accounts only) */
+.seat.peekable { cursor: pointer; }
+.peek-cards { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 12px; }
+.peek-cards .pc { flex: 0 0 auto; }
+.dev-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 8px; }
+.dev-table th { text-align: left; font-weight: 500; opacity: .7; padding: 4px 8px 4px 0; white-space: nowrap; }
+.dev-table td { padding: 4px 0; word-break: break-all; }
+.dev-table code { font-size: 12px; }
+.menu-item.toggle > span:first-child { display: flex; flex-direction: column; text-align: left; padding-right: 12px; }
+.dev-label { font-size: .85rem; color: var(--muted); margin: 10px 0 6px; }
+.dev-ranks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.dev-ranks .dev-chip { min-width: 40px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(var(--chrome-rgb, 255,255,255), .18); background: rgba(var(--chrome-rgb, 255,255,255), .06); color: inherit; font: inherit; font-weight: 600; }
+.dev-hand { margin: 6px 0 10px; }
+.dev-hand .peek-cards { margin: 4px 0 6px; gap: 3px; }
+.dev-log { margin: 0 0 10px; padding-left: 18px; font-size: .9rem; }
+.dev-log li { margin: 2px 0; }
+.dev-game { text-align: left; }
+.dev-players td { vertical-align: top; padding-right: 8px; }
+.dev-players th { padding-bottom: 6px; }
+.dev-next { display: flex; align-items: center; justify-content: center; gap: 6px; margin: -6px 0 8px; font-size: .8rem; color: var(--muted); }
+.dev-next em { font-style: normal; opacity: .7; }

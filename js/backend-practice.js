@@ -91,6 +91,7 @@ export function createPracticeBackend(getUser, sync = null) {
     watchGame(id, cb) {
       return watch(() => { const s = read(); cb(s.games[id] ? clone(s.games[id]) : null); });
     },
+    async peekStock(id) { const s = read(); return (s && s.stock[id]) || []; },
     watchHand(id, uid, cb) {
       return watch(() => { const s = read(); cb(s.hands[id] && s.hands[id][uid] ? clone(s.hands[id][uid]) : null); });
     },
@@ -116,6 +117,52 @@ export function createPracticeBackend(getUser, sync = null) {
       if (touched.tally) s.tally[id] = state.tally;
       write(s);
       push(id);
+    },
+    // Developer tools for practice games (only offered to developer accounts).
+    async devEdit(id, kind, arg = {}) {
+      const s = read();
+      const g = s.games[id];
+      if (!g) throw new FriendlyError('That game no longer exists.');
+      const me = getUser();
+      const seat = g.players.indexOf(me.uid);
+      const myHand = s.hands[id][me.uid];
+      const suits = ['S', 'H', 'D', 'C'];
+      s.devN = (s.devN || 9000) + 1;
+      const make = (r) => (r === 'JK' ? `JK-X-${s.devN}` : `${r}-${suits[s.devN % 4]}-${s.devN}`);
+      const recount = () => {
+        g.players.forEach((uid, st) => {
+          const h = s.hands[id][uid];
+          if (!h) return;
+          g.counts[st] = { hand: h.hand.length, foot: h.foot.length, inFoot: !!h.inFoot };
+          s.tally[id] = s.tally[id] || {};
+          s.tally[id][st] = [...h.hand, ...h.foot].reduce((a, c) => a + E.penalty(c), 0);
+        });
+      };
+      if (g.status !== 'playing' && kind !== 'endRound') throw new FriendlyError('Only while a round is being played.');
+      if (kind === 'giveCard') {
+        if (!myHand) throw new FriendlyError('No hand dealt yet.');
+        myHand.hand.push(make(arg.rank));
+      } else if (kind === 'stackTop') {
+        s.stock[id] = [...(s.stock[id] || []), make(arg.rank)];
+      } else if (kind === 'toFoot') {
+        if (!myHand || myHand.inFoot) throw new FriendlyError('You’re already in your foot.');
+        myHand.hand = [...myHand.foot];
+        myHand.foot = [];
+        myHand.inFoot = true;
+      } else if (kind === 'endRound') {
+        if (g.status !== 'playing') throw new FriendlyError('No round is being played.');
+        recount();
+        E.scoreRound({ g, hands: {}, stock: s.stock[id] || [], tally: s.tally[id] || {} }, null);
+      } else {
+        throw new FriendlyError('Unknown tool.');
+      }
+      if (kind !== 'endRound') recount();
+      g.stockCount = (s.stock[id] || []).length;
+      g.seq = (g.seq || 0) + 1;
+      g.updatedAt = Date.now();
+      write(s);
+      push(id);
+      return seat;
     },
     async act(id, action) {
       const s = read();

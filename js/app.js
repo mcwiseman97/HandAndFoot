@@ -68,6 +68,7 @@ export const BACKS = [
 // ---------------------------------------------------------------------------
 const S = {
   backend: null,
+  isAdmin: false, // developer tools; set from the server, never from local settings
   user: null,
   authReady: false,
   profiles: [],
@@ -223,6 +224,11 @@ async function boot() {
       if (unsubGames) unsubGames();
       if (unsubPractice) unsubPractice();
       S.games = []; S.remoteGames = []; S.practiceGames = []; S.gamesLoaded = false;
+      S.isAdmin = false;
+      if (user && S.backend.checkAdmin) {
+        const uid0 = user.uid;
+        S.backend.checkAdmin(uid0).then((ok) => { if (S.user && S.user.uid === uid0 && ok) { S.isAdmin = true; render(); } });
+      }
       if (user) {
         unsubGames = S.backend.watchMyGames(user.uid, (list) => { S.remoteGames = list; S.gamesLoaded = true; onGames(); });
         unsubPractice = S.practice.watchMyGames(user.uid, (list) => { S.practiceGames = list; onGames(); });
@@ -283,6 +289,7 @@ function openRoute() {
       else if (g) showReaction(S.game);
       render();
       if (g && isPracticeId(wantGame)) driveBot(wantGame);
+      if (g && S.isAdmin && S.settings.devPile && (!S.devPileCards || S.devPileCards.gid !== wantGame || S.devPileCards.seq !== g.seq)) devPileWatch();
     });
     unsubHand = B(wantGame).watchHand(wantGame, S.user.uid, (h) => {
       if (h && S.hand) {
@@ -518,6 +525,8 @@ function playMoves(before) {
 }
 
 function render() {
+  if (S.peek && (!S.sheet || S.sheet.type !== 'peek')) { S.peek.unsub && S.peek.unsub(); S.peek = null; }
+  devCleanup();
   if (!S.backend || !S.authReady) {
     setRegion('app', `<div class="center-screen"><div class="spinner" aria-label="Loading"></div></div>`);
     return;
@@ -1016,7 +1025,8 @@ function seatChip(g, s) {
   if (c) sub = `${c.hand} card${c.hand === 1 ? '' : 's'}${c.inFoot || g.players.length > 2 ? '' : ` · foot ${c.foot}`}`;
   if (g.status === 'spinning') sub = g.spins[s] === undefined ? 'Spinning…' : `Grabbed ${g.spins[s]}`;
   const tag = g.status !== 'spinning' ? whereTag(c) : '';
-  return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}" data-seat="${s}" style="--team:${SEAT_COLORS[team % 4]}">
+  const peek = S.isAdmin && S.settings.devPeek && s !== me && (g.status === 'playing' || g.status === 'spinning') ? ` data-act="peek" data-seat-peek="${s}" role="button" tabindex="0"` : '';
+  return `<div class="seat ${active ? 'active' : ''} ${s === me ? 'me' : ''}${peek ? ' peekable' : ''}" data-seat="${s}"${peek} style="--team:${SEAT_COLORS[team % 4]}">
     <span class="seat-dot"></span>
     <span class="seat-name"><span class="seat-nm">${esc(s === me ? 'You' : firstName(nameOf(g, s)))}</span>${tag}</span>
     <span class="seat-sub ${c && c.inFoot ? 'in-foot' : ''}">${esc(sub)}</span>
@@ -1071,7 +1081,25 @@ function tableHTML(g) {
       <span class="stack-cards pile-cards">${pileCards || '<span class="pc empty"></span>'}</span>
       <span class="stack-label">${pickReady ? 'Pick up' : frozen ? `Frozen · ${g.pile.length}` : `Pile · ${g.pile.length}`}</span>
     </button>
-  </section>`;
+  </section>${devPileHTML(g)}`;
+}
+
+// Developer: the next two cards of the draw pile, shown under the table.
+function devPileHTML(g) {
+  if (!S.isAdmin || !S.settings.devPile || g.status !== 'playing') return '';
+  const p = S.devPileCards;
+  const cards = p && p.gid === g.id ? p.cards : null;
+  return `<div class="dev-next"><span>Next draw</span>${cards ? (cards.length ? cards.map((c) => cardHTML(c, { data: false, mini: true, fid: false })).join('') : '<em>empty</em>') : '<em>…</em>'}</div>`;
+}
+
+function devPileWatch() {
+  const g = S.game;
+  if (!S.isAdmin || !S.settings.devPile || !g || !g.id || g.missing) return;
+  const seq = g.seq;
+  B(g.id).peekStock(g.id).then((st) => {
+    S.devPileCards = { gid: g.id, seq, cards: (st || []).slice(-2).reverse() };
+    render();
+  }).catch(() => {});
 }
 
 function canPickup(g, top) {
@@ -1156,7 +1184,7 @@ function teamHTML(g, ti, mine) {
 }
 
 function logHTML(g) {
-  const items = (g.log || []).slice(-5).reverse().map((e) => {
+  const items = (g.log || []).slice(S.isAdmin && S.settings.devLog ? -14 : -5).reverse().map((e) => {
     const who = e.s == null ? '' : `<b>${esc(displayName(g, e.s))}</b> `;
     return `<li>${who}${esc(e.t)}</li>`;
   }).join('');
@@ -1411,6 +1439,11 @@ function sheetLayer(sh) {
   else if (sh.type === 'history') inner = historySheet(sh);
   else if (sh.type === 'rowMenu') inner = rowMenuSheet(sh);
   else if (sh.type === 'stats') inner = statsSheet();
+  else if (sh.type === 'peek' && S.isAdmin) inner = peekSheet(sh);
+  else if (sh.type === 'devInfo' && S.isAdmin) inner = devInfoSheet(sh);
+  else if (sh.type === 'devTools' && S.isAdmin) inner = devToolsSheet();
+  else if (sh.type === 'devGames' && S.isAdmin) inner = devGamesSheet(sh);
+  else if (sh.type === 'devPlayers' && S.isAdmin) inner = devPlayersSheet(sh);
   return {
     key: `${sh.type}:${sh.mode || ''}:${sh.profileId || ''}`,
     shell: '<div class="sheet-backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true" data-body></div>',
@@ -1535,7 +1568,160 @@ function settingsSheet(sh = {}) {
       <span>Sound effects</span><span class="switch ${st.sound ? 'on' : ''}"><i></i></span>
     </button>
     <p class="muted sm">Saved on this device. Tip: double-tap a card to select every card of that rank.</p>
+    ${S.isAdmin ? devSection() : ''}
     <button class="btn wide" data-act="closeSheet">Done</button>`;
+}
+
+// ---------------------------------------------------------------------------
+// Developer tools (only for accounts the server lists as admins)
+// ---------------------------------------------------------------------------
+function devSection() {
+  return `
+    <h3 class="sheet-sub">Developer</h3>
+    <button class="menu-item" data-act="devTools">🛠 Developer tools<small>Only on your account. Card peeking, game inspector, practice tools</small></button>`;
+}
+
+const DEV_SHEETS = new Set(['devTools', 'devInfo', 'devGames', 'devGame', 'devPlayers', 'peek']);
+const DEV_RANKS = ['A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2', 'JK'];
+
+// Stop live listeners that belong to a developer sheet once it's closed.
+function devCleanup() {
+  const t = S.sheet && S.sheet.type;
+  if (S.devSubs && S.devSubs.type !== t) { S.devSubs.list.forEach((f) => f && f()); S.devSubs = null; }
+}
+function devSub(type, ...unsubs) {
+  if (!S.devSubs || S.devSubs.type !== type) { devCleanup(); S.devSubs = { type, list: [] }; }
+  S.devSubs.list.push(...unsubs);
+}
+
+const devToggle = (act, on, label, sub) => `
+  <button class="menu-item toggle" data-act="${act}" role="switch" aria-checked="${on}">
+    <span>${label}<small>${sub}</small></span><span class="switch ${on ? 'on' : ''}"><i></i></span>
+  </button>`;
+
+function devToolsSheet() {
+  const g = S.game && currentGameId() ? S.game : null;
+  const practice = g && g.practice;
+  const st = S.settings;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Developer tools</h2>
+    <p class="muted sm">Only your account sees these. The server checks it, so no one else can turn them on.</p>
+    <h3 class="sheet-sub">While playing</h3>
+    ${devToggle('toggleDevPeek', !!st.devPeek, 'Show players’ cards', 'Tap a player’s name in a game to see their hand and foot.')}
+    ${devToggle('toggleDevPile', !!st.devPile, 'Show the next draw', 'Puts the next two cards of the draw pile under it on the table.')}
+    ${devToggle('toggleDevLog', !!st.devLog, 'Longer game log', 'Shows every recent move in the game, not just the last turn.')}
+    ${g ? '<button class="menu-item" data-act="devInfo">🔎 This game<small>ID, draw pile order, every hand, raw data</small></button>' : ''}
+    ${practice ? `
+    <h3 class="sheet-sub">Practice game</h3>
+    ${devToggle('toggleBotPause', !!S.devBotPaused, 'Pause Rook', 'Rook waits until you turn this off.')}
+    <div class="dev-label">Give me a card</div>
+    <div class="dev-ranks">${DEV_RANKS.map((r) => `<button class="dev-chip" data-act="devGive" data-v="${r}">${r === 'JK' ? 'Joker' : r}</button>`).join('')}</div>
+    <div class="dev-label">Put on top of the draw pile</div>
+    <div class="dev-ranks">${DEV_RANKS.map((r) => `<button class="dev-chip" data-act="devStack" data-v="${r}">${r === 'JK' ? 'Joker' : r}</button>`).join('')}</div>
+    <button class="menu-item" data-act="devToFoot">🦶 Jump to my foot<small>Picks up your foot now, keeping your melds</small></button>
+    <button class="menu-item" data-act="devEndRound">⏭ End this round now<small>Scores the round as it stands, no one goes out</small></button>` : ''}
+    <h3 class="sheet-sub">Everyone</h3>
+    <button class="menu-item" data-act="devGames">🗂 All games<small>Every online game, live: who’s playing, scores, cards</small></button>
+    <button class="menu-item" data-act="devPlayers">👥 Players<small>Every profile, when it was made, games played</small></button>
+    <h3 class="sheet-sub">This device</h3>
+    <button class="menu-item" data-act="devCopyReport">📋 Copy debug report<small>App version, device, sign-in state</small></button>
+    <button class="menu-item" data-act="devRefresh">🔄 Load the newest version<small>Clears this device’s saved app files and reloads</small></button>
+    <p class="muted sm">App version: ${esc(S.devVersion || '…')}</p>
+    <button class="btn wide" data-act="closeSheet">Done</button>`;
+}
+
+function handsHTML(g, hands) {
+  return g.players.map((uid, s) => {
+    const h = hands[uid];
+    const name = esc(firstName(nameOf(g, s)));
+    if (h === undefined) return `<div class="dev-hand"><strong>${name}</strong><p class="muted sm">Loading…</p></div>`;
+    if (!h) return `<div class="dev-hand"><strong>${name}</strong><p class="muted sm">No cards.</p></div>`;
+    const row = (cards) => `<div class="peek-cards">${E.sortCards([...cards]).map((c) => cardHTML(c, { data: false, mini: true, fid: false })).join('')}</div>`;
+    return `<div class="dev-hand"><strong>${name}</strong> <span class="muted sm">${h.inFoot ? 'in foot' : 'in hand'} · ${h.hand.length}${h.inFoot ? '' : ` + foot ${(h.foot || []).length}`}</span>${row(h.hand)}${h.inFoot ? '' : `<div class="muted sm">Foot</div>${row(h.foot || [])}`}</div>`;
+  }).join('');
+}
+
+function gameFacts(g) {
+  const updated = g.updatedAt ? new Date(g.updatedAt).toLocaleString() : '?';
+  return `
+    <table class="dev-table">
+      <tr><th>Game ID</th><td><code>${esc(g.id)}</code></td></tr>
+      <tr><th>Status</th><td>${esc(g.status)} · round ${(g.round || 0) + 1} of ${g.mins ? g.mins.length : 4}${g.phase && g.status === 'playing' ? ` · ${esc(g.phase)}` : ''}</td></tr>
+      <tr><th>Turn</th><td>${g.status === 'playing' ? `${esc(firstName(nameOf(g, g.turn)))} (seat ${g.turn})` : '—'}</td></tr>
+      <tr><th>Scores</th><td>${g.teams.map((_, ti) => `${esc(teamNameFor(g, ti))}: ${(g.totals && g.totals[ti]) || 0}`).join('<br>')}</td></tr>
+      <tr><th>Draw pile</th><td>${g.stockCount ?? '?'} cards · discard pile ${(g.pile || []).length}</td></tr>
+      <tr><th>Moves saved</th><td>${g.seq ?? '?'} · last ${esc(updated)}</td></tr>
+    </table>`;
+}
+
+function devInfoSheet(sh) {
+  const g = sh.gid ? (sh.game || null) : S.game;
+  if (!g) return '<div class="sheet-grab"></div><p class="muted">Loading…</p><button class="btn wide" data-act="closeSheet">Close</button>';
+  const next = (sh.stock || []).slice(-10).reverse();
+  const log = (g.log || []).slice().reverse();
+  const back = sh.gid ? '<button class="btn ghost wide" data-act="devGames">Back to all games</button>' : '<button class="btn ghost wide" data-act="devTools">Back to developer tools</button>';
+  const mySeatHere = S.user ? g.players.indexOf(S.user.uid) : -1;
+  return `
+    <div class="sheet-grab"></div>
+    <h2>${esc(g.name || 'Game')} <span class="muted sm">${g.players.map((_, s) => esc(firstName(nameOf(g, s)))).join(', ')}</span></h2>
+    ${gameFacts(g)}
+    ${sh.gid && mySeatHere >= 0 ? `<button class="menu-item" data-act="openGame" data-id="${esc(g.id)}">Open this game</button>` : ''}
+    <h3 class="sheet-sub">Everyone’s cards</h3>
+    ${handsHTML(g, sh.hands || {})}
+    <h3 class="sheet-sub">Next off the draw pile</h3>
+    ${sh.stock == null ? '<p class="muted">Loading…</p>' : next.length ? `<div class="peek-cards">${next.map((c) => cardHTML(c, { data: false, mini: true, fid: false })).join('')}</div>` : '<p class="muted">Empty.</p>'}
+    <h3 class="sheet-sub">Recent moves</h3>
+    <ol class="dev-log">${log.map((l) => `<li><strong>${l.s == null ? 'Table' : esc(firstName(nameOf(g, l.s)))}</strong> ${esc(l.t)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ol>
+    <button class="menu-item" data-act="devCopy">📋 Copy game data<small>The game as JSON, for debugging</small></button>
+    ${back}
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
+}
+
+function devGamesSheet(sh) {
+  const list = sh.games;
+  let body;
+  if (list === undefined) body = '<p class="muted">Loading…</p>';
+  else if (list === null) body = '<p class="muted">Can’t list games. Check that the security rules with developer access are published.</p>';
+  else {
+    const order = { playing: 0, spinning: 1, roundEnd: 2, over: 3, ended: 4 };
+    const rows = [...list].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    body = rows.map((g) => `
+      <button class="menu-item dev-game" data-act="devGame" data-id="${esc(g.id)}">
+        <span>${g.players.map((_, s) => esc(firstName(nameOf(g, s)))).join(', ')}</span>
+        <small>${esc(g.status)} · round ${(g.round || 0) + 1} · ${(g.totals || []).join(' – ') || '0'} · ${g.updatedAt ? esc(new Date(g.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) : ''}</small>
+      </button>`).join('') || '<p class="muted">No games yet.</p>';
+  }
+  return `
+    <div class="sheet-grab"></div>
+    <h2>All games${list ? ` <span class="count">${list.length}</span>` : ''}</h2>
+    ${body}
+    <button class="btn ghost wide" data-act="devTools">Back to developer tools</button>
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
+}
+
+function devPlayersSheet(sh) {
+  const games = sh.games || [];
+  const rows = (S.profiles || []).map((p) => {
+    const n = games.filter((g) => g.players.includes(p.uid)).length;
+    const live = games.filter((g) => g.players.includes(p.uid) && (g.status === 'playing' || g.status === 'spinning')).length;
+    return `<tr><td><strong>${esc(p.name)}</strong><br><code>${esc(p.id)}</code></td><td>${p.createdAt ? esc(new Date(p.createdAt).toLocaleDateString()) : '—'}</td><td>${n}${live ? ` (${live} live)` : ''}</td></tr>`;
+  }).join('');
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Players <span class="count">${(S.profiles || []).length}</span></h2>
+    <table class="dev-table dev-players"><tr><th>Name</th><th>Joined</th><th>Games</th></tr>${rows}</table>
+    <button class="btn ghost wide" data-act="devTools">Back to developer tools</button>
+    <button class="btn wide" data-act="closeSheet">Close</button>`;
+}
+
+// Watch every hand (and the draw pile) of a game for the inspector.
+function devWatchGameDetail(sh, g) {
+  const be = B(g.id);
+  sh.hands = sh.hands || {};
+  const unsubs = g.players.map((uid) => be.watchHand(g.id, uid, (h) => { sh.hands[uid] = h; if (S.sheet === sh) render(); }));
+  devSub(sh.type, ...unsubs);
+  be.peekStock(g.id).then((st) => { sh.stock = st; if (S.sheet === sh) render(); }).catch(() => { sh.stock = []; if (S.sheet === sh) render(); });
 }
 
 function rowMenuSheet(sh) {
@@ -1859,6 +2045,111 @@ async function onClick(e) {
     case 'gameMenu': S.sheet = { type: 'gameMenu' }; render(); break;
     case 'tableTheme': S.sheet = { type: 'settings', scope: 'game' }; render(); break;
     case 'setLayout': S.settings.layout = el.dataset.v; saveSettings(); render(); break;
+    case 'toggleDevPeek': if (S.isAdmin) { S.settings.devPeek = !S.settings.devPeek; saveSettings(); } render(); break;
+    case 'peek': {
+      const g = S.game;
+      const seat = Number(el.dataset.seatPeek);
+      if (!S.isAdmin || !g || Number.isNaN(seat)) break;
+      if (S.peek && S.peek.unsub) S.peek.unsub();
+      S.sheet = { type: 'peek', seat };
+      S.peek = { loading: true };
+      const peekObj = S.peek;
+      peekObj.unsub = B(g.id).watchHand(g.id, g.players[seat], (hand, err) => {
+        if (S.peek !== peekObj) return;
+        Object.assign(peekObj, { loading: false, hand, error: err || null });
+        if (S.sheet && S.sheet.type === 'peek') render();
+      });
+      render(); break;
+    }
+    case 'devTools': {
+      if (!S.isAdmin) break;
+      S.sheet = { type: 'devTools' };
+      if (!S.devVersion && 'caches' in window) caches.keys().then((k) => { S.devVersion = k.filter((x) => /^hf-/.test(x)).sort().pop() || 'not cached'; if (S.sheet && S.sheet.type === 'devTools') render(); }).catch(() => {});
+      render(); break;
+    }
+    case 'toggleDevPile': if (S.isAdmin) { S.settings.devPile = !S.settings.devPile; saveSettings(); devPileWatch(); } render(); break;
+    case 'toggleDevLog': if (S.isAdmin) { S.settings.devLog = !S.settings.devLog; saveSettings(); } render(); break;
+    case 'toggleBotPause': {
+      if (!S.isAdmin) break;
+      S.devBotPaused = !S.devBotPaused;
+      render();
+      if (!S.devBotPaused && S.game && S.game.practice) driveBot(S.game.id);
+      break;
+    }
+    case 'devGive': case 'devStack': case 'devToFoot': case 'devEndRound': {
+      if (!S.isAdmin || !S.game || !S.game.practice) break;
+      const kind = { devGive: 'giveCard', devStack: 'stackTop', devToFoot: 'toFoot', devEndRound: 'endRound' }[a];
+      try {
+        await S.practice.devEdit(S.game.id, kind, { rank: el.dataset.v });
+        const v = el.dataset.v;
+        const what = v === 'JK' ? 'a Joker' : `${['A', '8'].includes(v) ? 'an' : 'a'} ${v}`;
+        toast({ giveCard: `Added ${what} to your hand`, stackTop: `Next draw: ${what}`, toFoot: 'You’re in your foot', endRound: 'Round ended' }[kind], 'good');
+        if (kind === 'endRound' || kind === 'toFoot') S.sheet = null;
+        if (kind === 'stackTop') devPileWatch();
+      } catch (err) { toast(friendly(err), 'error'); }
+      render(); break;
+    }
+    case 'devInfo': {
+      const g = S.game;
+      if (!S.isAdmin || !g) break;
+      const sh = { type: 'devInfo', stock: null, hands: {} };
+      S.sheet = sh;
+      render();
+      devWatchGameDetail(sh, g);
+      break;
+    }
+    case 'devGames': {
+      if (!S.isAdmin) break;
+      const sh = { type: 'devGames', games: undefined };
+      S.sheet = sh;
+      render();
+      if (S.backend.adminWatchGames) devSub('devGames', S.backend.adminWatchGames((list) => { sh.games = list; if (S.sheet === sh) render(); }));
+      else sh.games = S.remoteGames || [];
+      render(); break;
+    }
+    case 'devGame': {
+      if (!S.isAdmin || !id) break;
+      const sh = { type: 'devInfo', gid: id, game: null, stock: null, hands: {} };
+      S.sheet = sh;
+      render();
+      let started = false;
+      const be = isPracticeId(id) ? S.practice : S.backend;
+      const watchFn = be.adminWatchGame ? be.adminWatchGame.bind(be) : be.watchGame.bind(be);
+      devSub('devInfo', watchFn(id, (gm) => {
+        sh.game = gm;
+        if (gm && !started) { started = true; devWatchGameDetail(sh, gm); }
+        if (S.sheet === sh) render();
+      }));
+      break;
+    }
+    case 'devPlayers': {
+      if (!S.isAdmin) break;
+      const sh = { type: 'devPlayers', games: [] };
+      S.sheet = sh;
+      if (S.backend.adminWatchGames) devSub('devPlayers', S.backend.adminWatchGames((list) => { sh.games = list || []; if (S.sheet === sh) render(); }));
+      render(); break;
+    }
+    case 'devCopyReport': {
+      if (!S.isAdmin) break;
+      const rep = { version: S.devVersion, standalone: isStandalone(), userAgent: navigator.userAgent, user: S.user && { name: S.user.name, uid: S.user.uid }, backend: S.backend.kind || 'firebase', route: location.hash, time: new Date().toString(), screen: `${innerWidth}x${innerHeight}@${devicePixelRatio}` };
+      try { await navigator.clipboard.writeText(JSON.stringify(rep, null, 2)); toast('Debug report copied', 'good'); } catch { toast('Couldn’t copy on this device.', 'error'); }
+      break;
+    }
+    case 'devRefresh': {
+      if (!S.isAdmin) break;
+      try {
+        if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+        if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
+      } catch { /* reload anyway */ }
+      location.reload();
+      break;
+    }
+    case 'devCopy': {
+      const cg = (S.sheet && S.sheet.gid && S.sheet.game) || S.game;
+      if (!S.isAdmin || !cg) break;
+      try { await navigator.clipboard.writeText(JSON.stringify(cg, null, 2)); toast('Game data copied', 'good'); } catch { toast('Couldn’t copy on this device.', 'error'); }
+      break;
+    }
     case 'toggleSound': S.settings.sound = !S.settings.sound; saveSettings(); if (S.settings.sound) sfx.book(); render(); break;
     case 'toggleReact': S.reactOpen = !S.reactOpen; render(); break;
     case 'react': {
@@ -2061,7 +2352,7 @@ async function createGame() {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function driveBot(gid) {
-  if (S.botBusy[gid]) return;
+  if (S.botBusy[gid] || (S.isAdmin && S.devBotPaused)) return;
   const st = S.practice.fullState(gid);
   if (!st) return;
   const seat = st.g.players.indexOf(BOT_UID);
@@ -2076,6 +2367,7 @@ async function driveBot(gid) {
     if (!fresh) return;
     const plan = planTurn(fresh, seat);
     for (const a of plan) {
+      if (S.isAdmin && S.devBotPaused) break;
       if (S.route.name !== 'game' || S.route.id !== gid) await wait(50); else await wait(a.type === 'discard' ? 750 : 650);
       try { await S.practice.actAs(gid, seat, a); } catch (e) { console.warn('bot move failed', a, e); break; }
     }
