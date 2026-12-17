@@ -208,7 +208,7 @@ async function boot() {
   await S.backend.init();
   document.body.classList.toggle('demo', isDemo());
   applySettings();
-  S.practice = createPracticeBackend(() => S.user);
+  S.practice = createPracticeBackend(() => S.user, S.backend.practiceSync || null);
   document.addEventListener('pointerdown', unlockAudio, { once: true });
   // iOS: block pinch/double-tap zoom gestures inside the app (Safari ignores maximum-scale).
   document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -226,6 +226,7 @@ async function boot() {
       if (user) {
         unsubGames = S.backend.watchMyGames(user.uid, (list) => { S.remoteGames = list; S.gamesLoaded = true; onGames(); });
         unsubPractice = S.practice.watchMyGames(user.uid, (list) => { S.practiceGames = list; onGames(); });
+        S.practice.startSync(user.uid);
       }
       openRoute();
       refreshPush();
@@ -555,6 +556,7 @@ function whoView() {
       <p class="hero-sub">The family card game, on everyone’s phone.</p>
     </div>
     ${isDemo() ? demoNote() : ''}
+    ${isStandalone() && !isDemo() ? '<div class="notice muted-notice"><div class="notice-icon">🔑</div><div class="notice-body"><strong>Just added the app?</strong><span>Tap your name and enter your PIN once. Your games are saved online and will all be here.</span></div></div>' : ''}
     <section class="panel">
       <h2>Who’s playing?</h2>
       <div class="people">${people}</div>

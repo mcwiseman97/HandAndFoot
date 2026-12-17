@@ -149,6 +149,17 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
         if (touched.tally) tx.set(tRef, state.tally);
       });
     },
+    // Practice games are kept in the player's own account so they follow them between
+    // Safari, the home-screen app and other devices.
+    practiceSync: {
+      watch(uid, cb) {
+        return onSnapshot(collection(db, 'practice', uid, 'games'), (qs) => {
+          cb(qs.docs.map((d) => ({ id: d.id, ...d.data() })));
+        }, (err) => console.warn('practice sync', err));
+      },
+      save(uid, id, data) { return setDoc(doc(db, 'practice', uid, 'games', id), data).catch((e) => console.warn('practice save', e)); },
+      remove(uid, id) { return deleteDoc(doc(db, 'practice', uid, 'games', id)).catch((e) => console.warn('practice delete', e)); },
+    },
     push: {
       supported: false,
       reason: '',

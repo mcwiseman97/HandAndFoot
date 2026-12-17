@@ -29,6 +29,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Practice games against the computer, kept in the player's own account.
+    match /practice/{uid}/games/{gameId} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     match /pushTokens/{uid} {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }

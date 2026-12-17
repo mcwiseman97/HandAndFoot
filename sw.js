@@ -1,5 +1,5 @@
 // Service worker: offline app shell + turn notifications.
-const VERSION = 'hf-v18';
+const VERSION = 'hf-v19';
 const SHELL = [
   './',
   './index.html',

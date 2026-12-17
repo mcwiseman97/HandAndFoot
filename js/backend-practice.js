@@ -23,8 +23,49 @@ const watch = (fn) => { listeners.add(fn); fn(); return () => listeners.delete(f
 
 export const isPracticeId = (id) => typeof id === 'string' && id.startsWith('p-');
 
-export function createPracticeBackend(getUser) {
+export function createPracticeBackend(getUser, sync = null) {
+  let unsubSync = null;
+  const push = (id) => {
+    const me = getUser();
+    if (!sync || !me) return;
+    const s = read();
+    const g = s.games[id];
+    if (!g) { sync.remove(me.uid, id); return; }
+    sync.save(me.uid, id, {
+      state: JSON.stringify({ g, hands: s.hands[id], stock: s.stock[id], tally: s.tally[id] }),
+      seq: g.seq || 0,
+      updatedAt: g.updatedAt || Date.now(),
+    });
+  };
   const api = {
+    // Start syncing this player's practice games with their account.
+    startSync(uid) {
+      if (unsubSync) unsubSync();
+      unsubSync = null;
+      if (!sync || !uid) return;
+      let first = true;
+      unsubSync = sync.watch(uid, (docs) => {
+        const s = read();
+        let changed = false;
+        const remoteIds = new Set();
+        for (const d of docs) {
+          remoteIds.add(d.id);
+          let data;
+          try { data = JSON.parse(d.state); } catch { continue; }
+          const local = s.games[d.id];
+          if (!local || (local.seq || 0) < (d.seq || 0)) {
+            s.games[d.id] = data.g; s.hands[d.id] = data.hands || {}; s.stock[d.id] = data.stock || []; s.tally[d.id] = data.tally || {};
+            changed = true;
+          }
+        }
+        if (first) {
+          // Upload any practice games this device has that the account doesn't yet.
+          for (const g of Object.values(s.games)) if (g.players.includes(uid) && !remoteIds.has(g.id)) push(g.id);
+          first = false;
+        }
+        if (changed) write(s);
+      });
+    },
     kind: 'practice',
     watchMyGames(uid, cb) {
       return watch(() => cb(Object.values(read().games).filter((g) => g.players.includes(uid)).map(clone)));
@@ -38,12 +79,14 @@ export function createPracticeBackend(getUser) {
       s.games[id] = { ...E.createGame({ id, name: 'Practice', players: ps, names: ns, mode: 'solo', createdBy: me.uid }), practice: true };
       s.hands[id] = {}; s.stock[id] = []; s.tally[id] = {};
       write(s);
+      push(id);
       return id;
     },
     async deleteGame(id) {
       const s = read();
       delete s.games[id]; delete s.hands[id]; delete s.stock[id]; delete s.tally[id];
       write(s);
+      push(id);
     },
     watchGame(id, cb) {
       return watch(() => { const s = read(); cb(s.games[id] ? clone(s.games[id]) : null); });
@@ -72,6 +115,7 @@ export function createPracticeBackend(getUser) {
       if (touched.stock) s.stock[id] = state.stock;
       if (touched.tally) s.tally[id] = state.tally;
       write(s);
+      push(id);
     },
     async act(id, action) {
       const s = read();
