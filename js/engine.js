@@ -6,6 +6,7 @@ export const SUITS = ['S', 'H', 'D', 'C'];
 export const GLYPH = { S: '♠', H: '♥', D: '♦', C: '♣', X: '★' };
 export const MINS = [50, 90, 120, 150];
 export const HAND_SIZE = 11;
+export const DECKS = 4; // every game uses four 54-card decks (jokers in)
 export const BOOK_SIZE = 7;
 export const MAX_WILDS = 3;
 export const PICKUP_COUNT = 7;
@@ -202,7 +203,7 @@ function deal(ctx) {
   const { s } = ctx;
   const g = s.g;
   const n = g.players.length;
-  const deck = newDeck(n + 1, ctx.rng);
+  const deck = newDeck(DECKS, ctx.rng);
   s.hands = {};
   for (let st = 0; st < n; st++) {
     s.hands[st] = { hand: deck.splice(0, HAND_SIZE), foot: deck.splice(0, HAND_SIZE), inFoot: false };
@@ -448,7 +449,7 @@ export function scoreRound(s, outSeat) {
     return { clean, dirty, bookPts, cardPts, out, spin, penalty: pen, total: bookPts + cardPts + out + spin - pen };
   });
   rows.forEach((r, i) => { g.totals[i] = (g.totals[i] || 0) + r.total; });
-  g.results = [...(g.results || []), { round: g.round, out: outSeat ?? null, rows }];
+  g.results = [...(g.results || []), { round: g.round, out: outSeat ?? null, rows, stockLeft: s.stock ? s.stock.length : g.stockCount || 0 }];
   g.status = g.round >= g.mins.length - 1 ? 'over' : 'roundEnd';
   g.turnState = emptyTurnState();
   if (g.status === 'over') {

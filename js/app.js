@@ -797,7 +797,7 @@ function alertsCardHTML() {
 function rulesList() {
   return `
     <ul>
-      <li>11-card hand and 11-card foot each. One more deck than players, jokers in.</li>
+      <li>11-card hand and 11-card foot each. Every game uses four decks of cards, jokers in.</li>
       <li>Before each round, spin the wheel to “grab” your cards. Land on exactly 22 for +100.</li>
       <li>Four rounds. You need 50, 90, 120, then 150 points to go down.</li>
       <li>On your turn, draw 2 from the stock, or pick up the top 7 cards of the pile with two natural cards that match the top card. You can’t pick up a wild or a 3.</li>
@@ -1244,7 +1244,11 @@ function roundBreakdown(g, res, { withTotals = true } = {}) {
     </table></div>`;
 }
 
-const outLine = (g, res) => (res.out == null ? 'Nobody went out (the stock ran out).' : `${esc(displayName(g, res.out))} went out.`);
+const outLine = (g, res) => {
+  if (res.out == null) return 'The draw pile ran out, so nobody went out.';
+  const left = res.stockLeft != null ? ` with ${res.stockLeft} card${res.stockLeft === 1 ? '' : 's'} still in the draw pile` : '';
+  return `${esc(displayName(g, res.out))} went out${left}: a 7s book, 2 clean and 2 dirty books, and every card played.`;
+};
 
 // Round-by-round summary: every round's total for each side, then the final tally.
 function gameSummary(g) {
@@ -1266,7 +1270,7 @@ function gameSummary(g) {
 function roundDetails(g) {
   return g.results.map((res) => `
     <details class="round-detail">
-      <summary>Round ${res.round + 1} details <span class="muted">${outLine(g, res)}</span></summary>
+      <summary>Round ${res.round + 1} details <span class="muted">${res.out == null ? 'Draw pile ran out' : `${esc(displayName(g, res.out))} went out`}</span></summary>
       ${roundBreakdown(g, res, { withTotals: false })}
     </details>`).join('');
 }

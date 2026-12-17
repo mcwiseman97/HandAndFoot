@@ -33,7 +33,7 @@ function playFullGame(seed, n) {
     const advanced = st.g.turn !== before.turn || st.g.status !== 'playing' || st.g.round !== before.round;
     assert.ok(advanced, `seed ${seed}: turn didn't finish (${JSON.stringify(plan.map((a) => a.type))})`);
     // card conservation
-    const total = (n + 1) * 54;
+    const total = E.DECKS * 54;
     const inHands = Object.values(st.hands).reduce((a, x) => a + x.hand.length + x.foot.length, 0);
     const inMelds = st.g.teams.reduce((a, t) => a + t.melds.reduce((b, m) => b + m.cards.length, 0), 0);
     if (st.g.status === 'playing') assert.equal(inHands + inMelds + st.g.pile.length + st.stock.length, total, `seed ${seed}`);

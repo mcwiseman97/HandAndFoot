@@ -28,7 +28,7 @@ A clean, phone-first Hand & Foot card game for friends and family. Everyone play
 
 ## House rules (built in)
 
-- 11-card hand and 11-card foot each. One more deck than players, jokers in.
+- 11-card hand and 11-card foot each. Every game uses four decks of cards, jokers in.
 - Four rounds. You need 50, 90, 120, then 150 points to go down.
 - On your turn, draw 2 from the stock, or pick up the top 7 cards of the pile with two natural cards that match the top card. You can't pick up a wild or a 3.
 - Melds start with at least 3 cards of one rank, and must have more natural cards than wilds. Wilds are 2s and jokers, max 3 per meld. A meld becomes a book at 7 cards.

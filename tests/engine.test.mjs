@@ -31,10 +31,29 @@ test('spinning deals 11 + 11 to everyone once all have spun', () => {
     assert.equal(st.hands[s].foot.length, 11);
   }
   assert.equal(st.g.pile.length, 1);
-  assert.equal(st.stock.length + 4 * 22 + 1, 5 * 54);
+  assert.equal(st.stock.length + 4 * 22 + 1, 4 * 54);
   assert.equal(st.g.stockCount, st.stock.length);
   assert.equal(st.g.teams.length, 2);
   assert.deepEqual(st.g.teams[0].seats, [0, 2]);
+});
+
+test('every game uses four decks, for 2 or 4 players', () => {
+  for (const n of [2, 4]) {
+    const st = startGame(n);
+    const inPlay = st.stock.length + n * 22 + st.g.pile.length;
+    assert.equal(inPlay, 4 * 54, `${n} players`);
+  }
+});
+
+test('the round only ends early when someone goes out, and records cards left in the stock', () => {
+  let st = startGame(2);
+  st.g.phase = 'play';
+  st.g.teams[0].down = true;
+  st.g.teams[0].melds = [book(1, '7'), book(2, 'K'), book(3, 'Q'), book(4, 'J', true), book(5, '9', true)];
+  setHand(st, 0, ['5-S-1'], { inFoot: true, foot: [] });
+  const r = E.apply(st, 0, { type: 'discard', card: '5-S-1' }).state;
+  assert.equal(r.g.results[0].out, 0);
+  assert.equal(r.g.results[0].stockLeft, st.stock.length);
 });
 
 test('cannot spin twice, and values must be on the wheel', () => {
@@ -284,7 +303,7 @@ test('random full games never break invariants (fuzz)', () => {
     const n = seed % 2 ? 2 : 4;
     const R = rng(seed * 31);
     let st = startGame(n, seed);
-    const total = (n + 1) * 54;
+    const total = E.DECKS * 54;
     let steps = 0;
     while (st.g.status === 'playing' && steps < 3000) {
       steps++;
