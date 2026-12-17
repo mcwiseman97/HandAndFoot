@@ -586,11 +586,21 @@ function render() {
   else if (S.route.name === 'new') html = newGameView();
   else if (S.route.name === 'game') html = gameView();
   else html = homeView();
-  document.body.dataset.view = !S.user ? 'who' : S.route.name;
+  const view = !S.user ? 'who' : S.route.name;
+  document.body.dataset.view = view;
+  document.documentElement.dataset.view = view;
   const animate = S.route.name === 'game' && S.game && !S.game.missing;
   const before = animate && regionCache.get('app') !== html ? captureRects() : null;
   if (S.updateReady) html += '<button class="update-pill" data-act="getLatest">New version ready · Tap to update</button>';
-  setRegion('app', html);
+  // In a game only the middle of the screen scrolls; keep its place when the screen redraws.
+  const screenKey = S.route.name === 'game' ? `game:${S.route.id}` : view;
+  const oldMain = document.querySelector('#app > main.screen');
+  const keepScroll = oldMain && S.screenKey === screenKey ? oldMain.scrollTop : 0;
+  S.screenKey = screenKey;
+  if (setRegion('app', html) && keepScroll) {
+    const m = document.querySelector('#app > main.screen');
+    if (m) m.scrollTop = keepScroll;
+  }
   if (before) playMoves(before);
   setLayer('sheet', S.sheet ? sheetLayer(S.sheet) : null);
   document.body.classList.toggle('has-sheet', !!S.sheet);

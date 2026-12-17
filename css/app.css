@@ -874,3 +874,17 @@ button.seat { font: inherit; color: inherit; text-align: left; width: 100%; -web
 .seg4 button { font-size: .8rem; padding-left: 4px; padding-right: 4px; }
 /* New-version prompt */
 .update-pill { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; font-weight: 700; font-size: .9rem; background: var(--gold, #d9b25b); color: #1b1407; box-shadow: 0 6px 20px rgba(0,0,0,.35); white-space: nowrap; }
+
+/* ---------- game screen as a fixed frame ----------
+   The top bar and the card tray sit still and only the middle scrolls. iPhone home-screen
+   apps misplace sticky/fixed bars while the page scrolls or bounces, so in a game the page
+   itself never scrolls. */
+html[data-view="game"], body[data-view="game"] { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body[data-view="game"] .app { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+body[data-view="game"] .gbar { position: relative; top: auto; flex: none; }
+body[data-view="game"] main.screen.game {
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overflow-x: hidden;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+}
+body[data-view="game"] .dock { position: relative; bottom: auto; flex: none; }
