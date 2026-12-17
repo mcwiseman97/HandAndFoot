@@ -154,7 +154,14 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
         }
       }
     },
+    // "I'm looking at the app right now": the notification worker skips anyone seen in the
+    // last minute, so nobody gets a lock-screen alert for a game that's already on screen.
+    setPresence(visible) {
+      if (!auth.currentUser) return;
+      setDoc(doc(db, 'presence', auth.currentUser.uid), { visibleAt: visible ? Date.now() : 0 }).catch(() => {});
+    },
     async signOut() {
+      if (auth.currentUser) await setDoc(doc(db, 'presence', auth.currentUser.uid), { visibleAt: 0 }).catch(() => {});
       await A.signOut(auth);
     },
     async changePin(oldPin, newPin) {

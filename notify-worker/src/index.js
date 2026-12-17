@@ -141,9 +141,14 @@ export function eventFor(g, callerUid) {
   return null;
 }
 
-async function sendTo(env, uid, g, gameId, ev) {
+// Someone with the app on screen in the last minute sees the change already.
+export const ON_SCREEN_MS = 60 * 1000;
+
+async function sendTo(env, uid, g, gameId, ev, now = Date.now()) {
   const tokens = ((await getDoc(env, `pushTokens/${uid}`)) || {}).tokens || [];
   if (!tokens.length) return 0;
+  const seen = ((await getDoc(env, `presence/${uid}`)) || {}).visibleAt || 0;
+  if (now - seen < ON_SCREEN_MS) return 0;
   const base = String(env.APP_URL || '').replace(/\/?$/, '/');
   const others = g.players.filter((u) => u !== uid).map((u) => first(g.names[u])).join(', ');
   const dead = [];

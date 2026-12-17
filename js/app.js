@@ -230,6 +230,7 @@ async function boot() {
       if (unsubPractice) unsubPractice();
       S.games = []; S.remoteGames = []; S.practiceGames = []; S.gamesLoaded = false;
       S.isAdmin = false;
+      if (user) setTimeout(() => presence(), 0);
       if (user && S.backend.checkAdmin) {
         const uid0 = user.uid;
         S.backend.checkAdmin(uid0).then((ok) => { if (S.user && S.user.uid === uid0 && ok) { S.isAdmin = true; render(); } });
@@ -253,7 +254,9 @@ async function boot() {
   document.addEventListener('click', onClick);
   document.addEventListener('keydown', onKey);
   document.addEventListener('input', onInput);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBadge(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBadge(); presence(); });
+  window.addEventListener('pagehide', () => presence(false));
+  setInterval(() => { if (!document.hidden) presence(); }, 40000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;
@@ -297,6 +300,11 @@ async function getLatestVersion() {
   const url = new URL(location.href);
   url.searchParams.set('v', String(Date.now()));
   location.replace(url.toString());
+}
+
+// Tell the server whether the app is on screen (see setPresence in the Firebase backend).
+function presence(visible = !document.hidden) {
+  if (S.user && S.backend && S.backend.setPresence) S.backend.setPresence(visible);
 }
 
 async function refreshPush() {

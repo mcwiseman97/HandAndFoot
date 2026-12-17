@@ -117,6 +117,21 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
   assert.equal(sent.at(-1).token, 'michael-token');
   assert.match(sent.at(-1).data.body, /^Maddy discarded 9♦/);
   assert.equal(await sweep(env), 0, 'no repeat on the next minute');
+  // Someone with the app open isn't sent a notification.
+  db['games/g1'].turn = 1;
+  db['games/g1'].lastTurn = { seat: 0, lines: ['drew 2 cards', 'discarded 5♠'] };
+  db['presence/u1'] = { visibleAt: Date.now() - 5000 };
+  const before = sent.length;
+  assert.equal(await sweep(env), 0, 'Maddy has the app open');
+  assert.equal(sent.length, before);
+  // ...but is once she's been away for more than a minute.
+  db['games/g1'].turn = 0;
+  db['games/g1'].lastTurn = { seat: 1, lines: ['drew 2 cards', 'discarded 6♠'] };
+  assert.equal(await sweep(env), 1, 'Michael (not on screen) still hears about his turn');
+  db['games/g1'].turn = 1;
+  db['games/g1'].lastTurn = { seat: 0, lines: ['drew 2 cards', 'added 1 to the 9s', 'discarded 7♠'] };
+  db['presence/u1'] = { visibleAt: Date.now() - 90000 };
+  assert.equal(await sweep(env), 1);
   // CORS preflight.
   r = await handle(new Request('https://w.example/notify', { method: 'OPTIONS', headers: { origin: 'https://example.github.io' } }), env);
   assert.equal(r.status, 204);
