@@ -1,8 +1,10 @@
 import * as E from './engine.js';
 import * as CONFIG from './config.js';
 const { firebaseConfig, vapidKey } = CONFIG;
+const appCheckSiteKey = CONFIG.appCheckSiteKey || '';
 const pushEnabled = CONFIG.pushEnabled !== false;
 import { esc, friendly, validPin, cleanName } from './util.js';
+import { isCard } from './sanitize.js';
 import { createDemoBackend } from './backend-demo.js';
 import { wheelSVG, spinTo, restOn } from './wheel.js';
 import { createPracticeBackend, isPracticeId } from './backend-practice.js';
@@ -156,6 +158,8 @@ const SUIT_NAME = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
 
 // A playing card. `fid` tags it for move animations; `mini` is the tiny version used in melds.
 function cardHTML(c, { sel = false, fresh = false, small = false, data = true, hint = false, mini = false, fid = true, style = '' } = {}) {
+  // Only real cards are drawn; anything else (a tampered game) becomes an empty slot.
+  if (!isCard(c)) return '<span class="pc empty" aria-hidden="true"></span>';
   const r = E.rank(c);
   const s = E.suit(c);
   const joker = r === 'JK';
@@ -199,7 +203,7 @@ async function boot() {
   try {
     if (configured) {
       const { createFirebaseBackend } = await import('./backend-firebase.js');
-      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled, notifyUrl: CONFIG.notifyUrl || '' });
+      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled, notifyUrl: CONFIG.notifyUrl || '', appCheckSiteKey });
     } else {
       S.backend = createDemoBackend();
     }
@@ -317,7 +321,8 @@ async function refreshPush() {
 // ---------------------------------------------------------------------------
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
-  if (h.startsWith('g/')) return { name: 'game', id: h.slice(2) };
+  // Game ids are Firestore ids (or p-… for practice): nothing else is opened.
+  if (h.startsWith('g/') && /^[A-Za-z0-9_-]{1,64}$/.test(h.slice(2))) return { name: 'game', id: h.slice(2) };
   if (h === 'new') return { name: 'new' };
   return { name: 'home' };
 }
@@ -989,6 +994,8 @@ function newGameView() {
     </section>`;
   }
   const ready = ng.picks.length === need && (ng.size === 2 || ng.mode === 'solo' || ng.partner);
+  const left = need - ng.picks.length;
+  const startHint = left > 0 ? `Pick ${left} ${left === 1 ? 'player' : 'players'}` : 'Pick your partner';
   return `
   <header class="topbar">
     <button class="icon-btn" data-act="goHome" aria-label="Back">${chevron()}</button>
@@ -1009,7 +1016,7 @@ function newGameView() {
     </section>
     ${teamsBlock}
     <div class="sticky-cta">
-      <button class="btn primary big wide" data-act="createGame" ${ready ? '' : 'disabled'}>${ready ? 'Start game' : `Pick ${need - ng.picks.length || ''} ${need - ng.picks.length === 1 ? 'player' : 'players'}${ng.size === 4 && ng.mode === 'partners' && ng.picks.length === need ? 'your partner' : ''}`.replace(/Pick 0 players/, 'Pick ')}</button>
+      <button class="btn primary big wide" data-act="createGame" ${ready ? '' : 'disabled'}>${ready ? 'Start game' : startHint}</button>
     </div>
   </main>`;
 }
@@ -1035,7 +1042,7 @@ function gameView() {
     <button class="icon-btn" data-act="goHome" aria-label="Back to games">${chevron()}</button>
     <div class="gbar-title">
       <strong>${g.status === 'over' ? 'Final scores' : `Round ${g.round + 1} of 4`}</strong>
-      <span>${g.practice ? 'Practice · ' : ''}Go down: ${g.mins[g.round]} · ${g.stockCount ?? 0} in stock</span>
+      <span>${g.practice ? 'Practice · ' : ''}Go down ${g.mins[g.round]} · ${g.stockCount ?? 0} left</span>
     </div>
     <button class="icon-btn sm" data-act="toggleReact" aria-label="Send a reaction" aria-expanded="${!!S.reactOpen}">😊</button>
     <button class="icon-btn sm" data-act="gameMenu" aria-label="Table options">⋯</button>

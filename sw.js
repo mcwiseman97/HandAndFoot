@@ -1,5 +1,5 @@
 // Service worker: offline app shell + turn notifications.
-const VERSION = 'hf-v38';
+const VERSION = 'hf-v39';
 const SHELL = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const SHELL = [
   './js/app.js',
   './js/engine.js',
   './js/util.js',
+  './js/sanitize.js',
   './js/wheel.js',
   './js/config.js',
   './js/backend-demo.js',
@@ -26,7 +27,8 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never installs old files.
+  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -55,7 +57,8 @@ self.addEventListener('fetch', (event) => {
 
   // Network first so updates show up right away; fall back to the cache offline.
   event.respondWith(
-    fetch(req).then((res) => {
+    // no-cache: always ask the server (cheap when nothing changed), never a stale HTTP copy.
+    (req.mode === 'navigate' ? fetch(req) : fetch(req, { cache: 'no-cache' })).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error()))),

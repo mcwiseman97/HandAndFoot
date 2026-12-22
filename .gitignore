@@ -4,3 +4,4 @@ functions/node_modules/
 *.log
 .DS_Store
 firebase-debug.log*
+_to_delete/

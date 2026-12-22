@@ -393,3 +393,19 @@ test('pickup can join the unfinished meld of that rank, or start its own', () =>
   const apart = E.apply(base(), 0, { type: 'pickup', naturals: ['Q-H-10', 'Q-D-11'] }).state;
   assert.equal(apart.g.teams[0].melds.length, 2);
 });
+
+test('putting the pile back returns cards added to the pile meld', () => {
+  let st = { g: E.createGame({ id: 'x', players: ['a', 'b'], names: { a: 'A', b: 'B' }, createdBy: 'a', mode: 'solo' }), hands: {}, stock: [], tally: {} };
+  st = E.apply(st, 0, { type: 'spin', value: 20 }).state;
+  st = E.apply(st, 1, { type: 'spin', value: 20 }).state;
+  st.g.round = 3; st.g.turn = 0; st.g.phase = 'draw';
+  st.g.pile = ['4-S-900', '5-H-901', '9-C-902', 'Q-D-903', 'K-H-904'];
+  st.hands[0] = { hand: ['K-S-1', 'K-C-2', 'K-D-3', '2-C-4', '7-H-5', '8-H-6'], foot: st.hands[0].foot, inFoot: false };
+  st = E.apply(st, 0, { type: 'pickup', naturals: ['K-S-1', 'K-C-2'] }).state;
+  const id = st.g.turnState.staged[0].id;
+  st = E.apply(st, 0, { type: 'meld', cards: ['K-D-3', '2-C-4'], target: id }).state;
+  st = E.apply(st, 0, { type: 'cancelPickup' }).state;
+  assert.deepEqual([...st.hands[0].hand].sort(), ['2-C-4', '7-H-5', '8-H-6', 'K-C-2', 'K-D-3', 'K-S-1']);
+  assert.deepEqual(st.g.pile, ['4-S-900', '5-H-901', '9-C-902', 'Q-D-903', 'K-H-904']);
+  assert.equal(st.g.phase, 'draw');
+});

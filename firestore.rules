@@ -18,6 +18,17 @@ service cloud.firestore {
     function seatedAfter(gameId) {
       return signedIn() && request.auth.uid in getAfter(/databases/$(database)/documents/games/$(gameId)).data.players;
     }
+    // The cards are being dealt: this write turns a spinning game into a playing one.
+    function dealing(gameId) {
+      return get(/databases/$(database)/documents/games/$(gameId)).data.status == 'spinning'
+        && getAfter(/databases/$(database)/documents/games/$(gameId)).data.status == 'playing';
+    }
+    function gameCreator(gameId) {
+      return signedIn() && get(/databases/$(database)/documents/games/$(gameId)).data.createdBy == request.auth.uid;
+    }
+    function validStatus(d) {
+      return d.status in ['spinning', 'playing', 'roundEnd', 'over', 'ended'];
+    }
 
     // One profile per name. A profile's ID is its name in lowercase with only letters and
     // digits kept, so "Maddy", "maddy", "Mad dy" and "Maddy." all map to "maddy" and only the
@@ -35,9 +46,11 @@ service cloud.firestore {
         && profileId.matches('^[a-z0-9]{1,24}$')
         && profileId == request.resource.data.name.lower().replace('[^a-z0-9]', '')
         && profileId != 'michael';
+      // A profile's owner may update it, but never its name (names show on everyone's screen).
       allow update: if signedIn()
         && resource.data.uid == request.auth.uid
-        && request.resource.data.uid == resource.data.uid;
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.name == resource.data.name;
       allow delete: if false;
     }
 
@@ -64,20 +77,32 @@ service cloud.firestore {
       allow read: if (signedIn() && request.auth.uid in resource.data.players) || isAdmin();
       allow create: if signedIn()
         && request.auth.uid in request.resource.data.players
-        && request.resource.data.createdBy == request.auth.uid;
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.players.size() in [2, 4]
+        && request.resource.data.status == 'spinning'
+        && request.resource.data.round == 0;
+      // Seated players run the rules in their own app and write the result. Who's playing,
+      // their names, who made the game and its style never change.
       allow update: if signedIn()
         && request.auth.uid in resource.data.players
-        && request.resource.data.players == resource.data.players;
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.get('names', null) == resource.data.get('names', null)
+        && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null)
+        && request.resource.data.get('mode', null) == resource.data.get('mode', null)
+        && validStatus(request.resource.data);
       allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
 
+      // Your own hand, or everyone's while the cards are dealt (the last spin deals them).
       match /hands/{uid} {
         allow read: if (signedIn() && request.auth.uid == uid && seated(gameId)) || isAdmin();
-        allow write: if seatedAfter(gameId);
+        allow create, update: if seatedAfter(gameId) && (request.auth.uid == uid || dealing(gameId));
+        allow delete: if gameCreator(gameId);
       }
 
       match /secret/{docId} {
         allow read: if seated(gameId) || isAdmin();
-        allow write: if seatedAfter(gameId);
+        allow create, update: if seatedAfter(gameId);
+        allow delete: if gameCreator(gameId);
       }
     }
   }

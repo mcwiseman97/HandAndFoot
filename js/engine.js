@@ -341,7 +341,13 @@ const ACTIONS = {
     const h = myHand(ctx);
     const p = g.turnState.pickup;
     if (!p) fail('There’s no pickup to undo.');
-    for (const m of g.turnState.staged) if (!m.locked) h.hand.push(...m.cards);
+    // Every staged card goes back to the hand, except the pile meld's own three (the pile's
+    // top card and the two naturals), which are put back below. Cards added to the pile
+    // meld from the hand come back too, so nothing is lost.
+    const top = p.taken[p.taken.length - 1];
+    for (const m of g.turnState.staged) {
+      h.hand.push(...(m.locked ? m.cards.filter((c) => c !== top && !p.naturals.includes(c)) : m.cards));
+    }
     g.turnState.staged = [];
     const rest = p.taken.slice(0, -1);
     takeFromHand(h, rest);

@@ -2,6 +2,7 @@
 // each player's PIN, and Firebase Cloud Messaging delivers "your turn" notifications.
 import * as E from './engine.js';
 import { slugify, cleanName, validPin, FriendlyError } from './util.js';
+import { cleanGame, cleanHand, cleanProfile } from './sanitize.js';
 
 const V = '10.12.2';
 const SDK = `https://www.gstatic.com/firebasejs/${V}`;
@@ -13,13 +14,21 @@ const RESERVED = ['michael'];
 const emailFor = (profileId) => `${profileId}@players.example.com`;
 const passwordFor = (profileId, pin) => `hf-${pin}-${profileId}`;
 
-export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true, notifyUrl = '' } = {}) {
+export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true, notifyUrl = '', appCheckSiteKey = '' } = {}) {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
     import(`${SDK}/firebase-firestore.js`),
   ]);
   const app = initializeApp(config);
+  // App Check (optional): with a reCAPTCHA Enterprise site key set in config.js, Firebase only
+  // answers this website and the iPhone app, which stops scripts from guessing PINs.
+  if (appCheckSiteKey) {
+    try {
+      const AC = await import(`${SDK}/firebase-app-check.js`);
+      AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(appCheckSiteKey), isTokenAutoRefreshEnabled: true });
+    } catch (e) { console.warn('App Check unavailable', e); }
+  }
   const auth = A.getAuth(app);
   let db;
   try {
@@ -91,7 +100,7 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
     },
     watchProfiles(cb) {
       return onSnapshot(collection(db, 'profiles'), (qs) => {
-        cb(qs.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name)));
+        cb(qs.docs.map((d) => cleanProfile({ ...d.data(), id: d.id })).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)));
       }, (err) => { console.error(err); cb([]); });
     },
     async createProfile(name, pin) {
@@ -178,7 +187,7 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
     },
     watchMyGames(uid, cb) {
       const q = query(collection(db, 'games'), where('players', 'array-contains', uid));
-      return onSnapshot(q, (qs) => cb(qs.docs.map((d) => d.data())), (err) => { console.error(err); cb([]); });
+      return onSnapshot(q, (qs) => cb(qs.docs.map((d) => cleanGame({ ...d.data(), id: d.id })).filter(Boolean)), (err) => { console.error(err); cb([]); });
     },
     async createGame({ players, names, mode, name }) {
       const ref = doc(collection(db, 'games'));
@@ -202,7 +211,7 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
       await deleteDoc(doc(db, 'games', id));
     },
     watchGame(id, cb) {
-      return onSnapshot(doc(db, 'games', id), (s) => cb(s.exists() ? s.data() : null), (err) => { console.error(err); cb(null); });
+      return onSnapshot(doc(db, 'games', id), (s) => cb(s.exists() ? cleanGame({ ...s.data(), id }) : null), (err) => { console.error(err); cb(null); });
     },
     // Developer tools: true only for accounts listed in /admins (readable by that account only).
     async checkAdmin(uid) {
@@ -210,10 +219,10 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
     },
     // Every game in the database (the security rules only allow this for developer accounts).
     adminWatchGames(cb) {
-      return onSnapshot(collection(db, 'games'), (qs) => cb(qs.docs.map((d) => d.data())), (err) => { console.error(err); cb(null, err); });
+      return onSnapshot(collection(db, 'games'), (qs) => cb(qs.docs.map((d) => cleanGame({ ...d.data(), id: d.id })).filter(Boolean)), (err) => { console.error(err); cb(null, err); });
     },
     adminWatchGame(id, cb) {
-      return onSnapshot(doc(db, 'games', id), (d) => cb(d.exists() ? d.data() : null), (err) => { console.error(err); cb(null, err); });
+      return onSnapshot(doc(db, 'games', id), (d) => cb(d.exists() ? cleanGame({ ...d.data(), id }) : null), (err) => { console.error(err); cb(null, err); });
     },
     // Everything about a game, straight from the server (developer accounts only).
     async devFullState(id) {
@@ -236,7 +245,7 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
       return snap.exists() ? snap.data().cards || [] : [];
     },
     watchHand(id, uid, cb) {
-      return onSnapshot(doc(db, 'games', id, 'hands', uid), (s) => cb(s.exists() ? s.data() : null), (err) => { console.error(err); cb(null, err); });
+      return onSnapshot(doc(db, 'games', id, 'hands', uid), (s) => cb(s.exists() ? cleanHand(s.data()) : null), (err) => { console.error(err); cb(null, err); });
     },
     async act(id, action) {
       const uid = auth.currentUser && auth.currentUser.uid;

@@ -18,6 +18,10 @@ export const vapidKey = 'BBHurIl8fg3clir54wE8wwmV6JyObyaxM02VnuBMC7jGiUo1LmASYGw
 export const notifyUrl = 'https://handandfoot-notify.mcwiseman97-apps.workers.dev';
 export const pushEnabled = Boolean(notifyUrl);
 
+// Firebase App Check (optional, recommended): a reCAPTCHA Enterprise site key from the Firebase
+// console (App Check → Apps → your web app). Leave empty to keep App Check off.
+export const appCheckSiteKey = '';
+
 export const appSettings = {
   title: 'Hand & Foot',
 };
