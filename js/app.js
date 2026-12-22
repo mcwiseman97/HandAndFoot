@@ -197,6 +197,44 @@ function toast(msg, kind = 'info') {
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Portrait only. A web page can't lock a phone's orientation, so when a phone is turned
+// sideways the page turns the other way (css: html[data-rot]) and stays put on the screen.
+// ---------------------------------------------------------------------------
+const PHONE = (() => {
+  try { return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600; } catch { return false; }
+})();
+let pageRot = 0; // how far the page is turned to stay upright: 0, 90 or -90 degrees
+
+function keepPortrait() {
+  let rot = 0;
+  if (PHONE && innerWidth > innerHeight) {
+    // window.orientation: 90 when the phone is turned to the left, -90 to the right.
+    let a = typeof window.orientation === 'number' ? window.orientation
+      : (screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : 90);
+    if (a > 180) a -= 360;
+    rot = a < 0 ? 90 : -90;
+  }
+  if (rot === pageRot) return;
+  pageRot = rot;
+  if (rot) document.documentElement.dataset.rot = String(rot);
+  else delete document.documentElement.dataset.rot;
+}
+keepPortrait();
+addEventListener('resize', keepPortrait);
+addEventListener('orientationchange', () => { keepPortrait(); setTimeout(keepPortrait, 250); });
+try { screen.orientation && screen.orientation.addEventListener('change', keepPortrait); } catch { /* older browsers */ }
+
+// The page's own width and height (the portrait ones, even while the phone is sideways).
+const viewW = () => (pageRot ? innerHeight : innerWidth);
+const viewH = () => (pageRot ? innerWidth : innerHeight);
+// A distance measured on the screen, in the page's own directions.
+const toPage = (dx, dy) => (pageRot === -90 ? [-dy, dx] : pageRot === 90 ? [dy, -dx] : [dx, dy]);
+function scrollPageTop() {
+  window.scrollTo(0, 0);
+  if (pageRot) document.body.scrollTop = 0;
+}
+
 async function boot() {
   const forceDemo = new URLSearchParams(location.search).has('demo');
   const configured = !forceDemo && firebaseConfig && firebaseConfig.apiKey && !/PASTE/i.test(firebaseConfig.apiKey);
@@ -361,7 +399,7 @@ function openRoute() {
   }
   if (S.route.name === 'new') resetNewGame();
   render();
-  window.scrollTo(0, 0);
+  scrollPageTop();
 }
 
 function closeGame() {
@@ -463,14 +501,15 @@ function confetti({ count = 100, gold = false } = {}) {
   const c = document.createElement('canvas');
   c.className = 'confetti';
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+  const W = viewW(), H = viewH();
+  c.width = W * dpr; c.height = H * dpr;
   document.body.appendChild(c);
   const ctx = c.getContext('2d');
   ctx.scale(dpr, dpr);
   const colors = gold ? ['#e8b64c', '#f4cf74', '#fbf8f1', '#c4182f', '#6fd39a'] : ['#fbf8f1', '#6cc3f2', '#e8b64c', '#b79cff'];
   const parts = Array.from({ length: count }, () => ({
-    x: innerWidth / 2 + (Math.random() - 0.5) * innerWidth * 0.3,
-    y: innerHeight * 0.35,
+    x: W / 2 + (Math.random() - 0.5) * W * 0.3,
+    y: H * 0.35,
     vx: (Math.random() - 0.5) * 11,
     vy: -6 - Math.random() * 9,
     r: Math.random() * Math.PI,
@@ -482,7 +521,7 @@ function confetti({ count = 100, gold = false } = {}) {
   const start = performance.now();
   const step = (now) => {
     const t = now - start;
-    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    ctx.clearRect(0, 0, W, H);
     for (const p of parts) {
       p.vy += 0.32; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr;
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
@@ -520,7 +559,7 @@ function isMyMove(g) {
 }
 
 function updateBadge() {
-  const n = S.games.filter(isMyMove).length;
+  const n = S.games.filter((g) => !g.practice && isMyMove(g)).length;
   try {
     if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge();
   } catch { /* unsupported */ }
@@ -573,8 +612,7 @@ function playMoves(before) {
       from = actorR;
     }
     if (!from || !now.width) continue;
-    const dx = from.left + from.width / 2 - (now.left + now.width / 2);
-    const dy = from.top + from.height / 2 - (now.top + now.height / 2);
+    const [dx, dy] = toPage(from.left + from.width / 2 - (now.left + now.width / 2), from.top + from.height / 2 - (now.top + now.height / 2));
     const sc = Math.max(0.35, Math.min(2.4, from.width / now.width));
     try {
       el.animate(
@@ -668,9 +706,12 @@ function hueFor(id) {
 function homeView() {
   const active = S.games.filter((g) => g.status !== 'over' && g.status !== 'ended');
   const done = S.games.filter((g) => g.status === 'over');
-  const waiting = active.filter(isMyMove);
-  const next = waiting.find((g) => !g.practice) || waiting[0] || null;
-  const rest = active.filter((g) => !next || g.id !== next.id);
+  // Practice is always waiting on you (Rook plays straight away), so it lives in the Practice
+  // tile instead of the "your turn" card, the list and the count.
+  const practiceNow = livePractice();
+  const waiting = active.filter((g) => !g.practice && isMyMove(g));
+  const next = waiting[0] || null;
+  const rest = active.filter((g) => (!next || g.id !== next.id) && (!practiceNow || g.id !== practiceNow.id));
   const games = S.gamesLoaded
     ? rest.length
       ? rest.map(gameRowHTML).join('')
@@ -708,7 +749,7 @@ function homeView() {
     ${next ? upNextHTML(next) : ''}
     <div class="tiles">
       <button class="tile tile-new" data-act="goNew"><span class="tile-ico" aria-hidden="true">＋</span><b>New game</b><small>With friends &amp; family</small></button>
-      <button class="tile tile-practice" data-act="practice"><span class="tile-ico" aria-hidden="true">♜</span><b>Practice</b><small>vs Rook, works offline</small></button>
+      ${practiceTileHTML(practiceNow)}
     </div>
     ${installCardHTML()}
     ${alertsCardHTML()}
@@ -720,6 +761,23 @@ function homeView() {
     ${finished}
     ${rulesHTML()}
   </main>`;
+}
+
+// The practice game in progress, if any (the newest one).
+function livePractice() {
+  return S.games.find((g) => g.practice && g.status !== 'over' && g.status !== 'ended') || null;
+}
+
+// Practice: start one, or pick the one in progress back up.
+function practiceTileHTML(g) {
+  if (!g) return `<button class="tile tile-practice" data-act="practice"><span class="tile-ico" aria-hidden="true">♜</span><b>Practice</b><small>vs Rook, works offline</small></button>`;
+  const me = mySeat(g);
+  const state = g.status === 'spinning' ? (g.spins[me] === undefined ? 'Spin to start' : 'Dealing…')
+    : g.status === 'playing' ? (g.turn === me ? 'Your turn' : `${esc(displayName(g, g.turn))}’s turn`)
+    : `Round ${g.round + 1} finished`;
+  return `<button class="tile tile-practice live" data-act="openGame" data-id="${esc(g.id)}" aria-label="Resume practice: round ${g.round + 1} of 4, ${state}">
+    <span class="tile-ico" aria-hidden="true">♜</span><span class="tile-live" aria-hidden="true"></span>
+    <b>Resume practice</b><small>Round ${g.round + 1} of 4 · ${state}</small></button>`;
 }
 
 // The game that's waiting on you, front and center.
@@ -1077,8 +1135,8 @@ function whereTag(c) {
 // Quick switch: jump to another game that's waiting on you.
 function nextGameHTML(g) {
   const others = S.games
-    .filter((x) => x.id !== g.id && x.status !== 'over' && x.status !== 'ended' && isMyMove(x))
-    .sort((a, b) => (a.practice - b.practice) || (a.updatedAt || 0) - (b.updatedAt || 0));
+    .filter((x) => x.id !== g.id && !x.practice && x.status !== 'over' && x.status !== 'ended' && isMyMove(x))
+    .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
   if (!others.length) return '';
   const n = others[0];
   const what = n.status === 'spinning' ? 'Spin' : 'Your turn';
@@ -1386,7 +1444,7 @@ function handHTML(cards, where, fits) {
   if (S.settings.layout === 'grid') {
     return `<div class="hand grid" role="group" aria-label="${where}">${cards.map((c) => cardHTML(c, opts(c))).join('')}</div>`;
   }
-  const full = Math.min(window.innerWidth || 375, 640) - 32;
+  const full = Math.min(viewW() || 375, 640) - 32;
   const cw = Math.max(52, Math.min(66, full / 6.2));
   const margin = cw * 0.22; // room for the outer cards' tilt
   const avail = full - margin * 2;
@@ -2643,6 +2701,8 @@ async function driveBot(gid) {
 }
 
 async function startPractice() {
+  const live = livePractice();
+  if (live) { go(`#/g/${live.id}`); return; }
   const id = await S.practice.createGame({});
   go(`#/g/${id}`);
 }

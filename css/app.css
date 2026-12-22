@@ -25,14 +25,17 @@
   --display: "New York", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, ui-serif, serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --cw: clamp(38px, calc((100vw - 32px - 7 * 5px) / 8), 54px);
+  /* The page's width and height. A phone turned sideways keeps the portrait layout (see html[data-rot]). */
+  --pw: 100vw;
+  --ph: 100dvh;
+  --cw: clamp(38px, calc((var(--pw) - 32px - 7 * 5px) / 8), 54px);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { background: var(--bg); }
 body {
   margin: 0;
-  min-height: 100dvh;
+  min-height: var(--ph);
   color: var(--text);
   font: 16px/1.4 var(--font);
   background:
@@ -54,9 +57,9 @@ p { margin: 0; }
 .center { text-align: center; }
 :focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
 
-.app { max-width: 640px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; }
+.app { max-width: 640px; margin: 0 auto; min-height: var(--ph); display: flex; flex-direction: column; }
 .screen { flex: 1; padding: 12px 16px 28px; display: flex; flex-direction: column; gap: 14px; }
-.center-screen { min-height: 100dvh; display: grid; place-items: center; }
+.center-screen { min-height: var(--ph); display: grid; place-items: center; }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -83,7 +86,7 @@ p { margin: 0; }
 
 /* ---------- panels ---------- */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.panel.center { align-items: center; text-align: center; margin-top: 20vh; }
+.panel.center { align-items: center; text-align: center; margin-top: calc(var(--ph) * .2); }
 .count { color: var(--muted); font-weight: 600; font-size: 0.9rem; margin-left: 4px; }
 .hint { color: var(--muted); font-size: 0.86rem; }
 .empty { color: var(--muted); padding: 8px 0; }
@@ -279,7 +282,7 @@ p { margin: 0; }
 .overlay-backdrop { position: absolute; inset: 0; background: rgba(3, 14, 11, 0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .2s ease; }
 .overlay-card {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
+  width: min(440px, calc(var(--pw) - 24px)); max-height: calc(var(--ph) - 24px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto;
   background: linear-gradient(180deg, #154236, #0e2f26); border: 1px solid var(--line-strong); border-radius: 22px;
   padding: 20px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 12px; animation: pop .25s ease;
 }
@@ -288,7 +291,7 @@ p { margin: 0; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, -46%) scale(.97); } }
 
-.wheel { position: relative; width: min(270px, 72vw); aspect-ratio: 1; margin: 4px auto; }
+.wheel { position: relative; width: min(270px, calc(var(--pw) * .72)); aspect-ratio: 1; margin: 4px auto; }
 .wheel-svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 10px 20px rgba(0,0,0,.4)); will-change: transform; }
 .wheel-pointer { position: absolute; top: -6px; left: 50%; transform: translateX(-50%); z-index: 2; width: 0; height: 0; border-left: 13px solid transparent; border-right: 13px solid transparent; border-top: 24px solid var(--card); filter: drop-shadow(0 3px 3px rgba(0,0,0,.45)); }
 .wheel-rim { fill: #f2ede2; }
@@ -326,7 +329,7 @@ table.score tr.current td { background: rgba(232,182,76,.06); }
 .sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(3, 14, 11, 0.6); animation: fade .2s ease; }
 .sheet {
   position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 41;
-  width: min(560px, 100vw); max-height: 92dvh; overflow-y: auto;
+  width: min(560px, var(--pw)); max-height: calc(var(--ph) * .92); overflow-y: auto;
   background: linear-gradient(180deg, #164437, #0f3129); border: 1px solid var(--line-strong); border-bottom: 0;
   border-radius: 22px 22px 0 0; padding: 10px 20px calc(20px + var(--safe-bottom));
   display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow); animation: up .25s cubic-bezier(.2,.8,.2,1);
@@ -361,7 +364,7 @@ table.score tr.current td { background: rgba(232,182,76,.06); }
 /* ---------- toast & misc ---------- */
 .toast {
   position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translate(-50%, 20px); z-index: 60;
-  max-width: min(420px, calc(100vw - 32px)); padding: 11px 16px; border-radius: 12px; font-size: 0.92rem; font-weight: 600;
+  max-width: min(420px, calc(var(--pw) - 32px)); padding: 11px 16px; border-radius: 12px; font-size: 0.92rem; font-weight: 600;
   background: #f4efe3; color: #10251f; box-shadow: var(--shadow); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
 }
 body[data-view="game"] .toast { bottom: auto; top: calc(70px + var(--safe-top)); transform: translate(-50%, -12px); }
@@ -401,7 +404,7 @@ body.busy .dock-actions .btn, body.busy .stack { opacity: .7; pointer-events: no
 
 .pc.hint::before { content: ""; position: absolute; left: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px rgba(232,182,76,.25); }
 
-.confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 80; pointer-events: none; }
+.confetti { position: fixed; inset: 0; width: var(--pw); height: var(--ph); z-index: 80; pointer-events: none; }
 
 .trophy { font-size: 2.6rem; text-align: center; line-height: 1; animation: pop .4s ease; }
 .details-list { display: flex; flex-direction: column; gap: 6px; }
@@ -586,7 +589,7 @@ body {
 .hand.fan .pc { position: absolute; left: 0; top: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); transform-origin: 50% 140%; transition: transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s; }
 .hand.fan .pc.sel { transform: translate(var(--x), calc(var(--y) - 22px)) rotate(var(--r)); box-shadow: 0 0 0 2px var(--brass-2), 0 14px 22px rgba(0,0,0,.45); }
 .hand.grid { gap: 7px 6px; }
-.hand.grid .pc { --cw: clamp(40px, calc((100vw - 32px - 7 * 6px) / 8), 56px); }
+.hand.grid .pc { --cw: clamp(40px, calc((var(--pw) - 32px - 7 * 6px) / 8), 56px); }
 .hand.grid .pc.sel { transform: translateY(-10px); box-shadow: 0 0 0 2px var(--brass-2), 0 10px 18px rgba(0,0,0,.4); }
 .pc.fresh { animation: none; box-shadow: 0 0 0 2px rgba(111,211,154,.9), 0 3px 7px rgba(0,0,0,.32); }
 
@@ -797,6 +800,12 @@ html, body, button, .pc, .hand, .meld, .stack { touch-action: manipulation; }
 .tile-new small { color: rgba(43,29,3,.7); }
 .tile-new .tile-ico { background: rgba(255,255,255,.35); }
 .tile:active { transform: scale(.98); }
+.tile-practice { position: relative; }
+.tile-practice.live { border-color: rgba(214,169,69,.55); background: linear-gradient(160deg, rgba(214,169,69,.2), rgba(0,0,0,.25)); }
+.tile-practice.live small { color: var(--gold-2); font-weight: 650; }
+.tile-live { position: absolute; top: 14px; right: 14px; width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 rgba(111,211,154,.6); animation: tile-pulse 1.8s ease-out infinite; }
+@keyframes tile-pulse { 70% { box-shadow: 0 0 0 9px rgba(111,211,154,0); } 100% { box-shadow: 0 0 0 0 rgba(111,211,154,0); } }
+@media (prefers-reduced-motion: reduce) { .tile-live { animation: none; } }
 
 .gr-score { font-size: .78rem; color: var(--brass-1); font-weight: 600; margin-top: 1px; }
 .stat-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; width: 100%; border: 1px solid var(--line); background: rgba(0,0,0,.2); border-radius: 16px; padding: 12px 4px; }
@@ -873,14 +882,14 @@ button.seat { font: inherit; color: inherit; text-align: left; width: 100%; -web
 .seg4 { display: grid; grid-template-columns: repeat(4, 1fr); }
 .seg4 button { font-size: .8rem; padding-left: 4px; padding-right: 4px; }
 /* New-version prompt */
-.update-pill { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; font-weight: 700; font-size: .9rem; background: var(--gold, #d9b25b); color: #1b1407; box-shadow: 0 6px 20px rgba(0,0,0,.35); white-space: nowrap; }
+.update-pill { position: fixed; left: 50%; bottom: calc(16px + var(--safe-bottom)); transform: translateX(-50%); z-index: 70; border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; font-weight: 700; font-size: .9rem; background: var(--gold, #d9b25b); color: #1b1407; box-shadow: 0 6px 20px rgba(0,0,0,.35); white-space: nowrap; }
 
 /* ---------- game screen as a fixed frame ----------
    The top bar and the card tray sit still and only the middle scrolls. iPhone home-screen
    apps misplace sticky/fixed bars while the page scrolls or bounces, so in a game the page
    itself never scrolls. */
 html[data-view="game"], body[data-view="game"] { height: 100%; overflow: hidden; overscroll-behavior: none; }
-body[data-view="game"] .app { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+body[data-view="game"] .app { height: var(--ph); min-height: 0; overflow: hidden; }
 body[data-view="game"] .gbar { position: relative; top: auto; flex: none; }
 body[data-view="game"] main.screen.game {
   flex: 1 1 auto; min-height: 0;
@@ -895,3 +904,16 @@ body[data-view="game"] .dock { position: relative; bottom: auto; flex: none; }
 /* The reaction bar is part of the fixed game frame: never squashed, scrolls sideways only. */
 body[data-view="game"] .react-bar { position: relative; top: auto; flex: none; }
 .react-bar { overflow-y: hidden; overscroll-behavior: contain; touch-action: pan-x; min-height: 55px; align-items: center; }
+
+/* ---------- portrait only ----------
+   Phones can't be locked to portrait from a web page, so when one is turned sideways the
+   page turns the other way and stays exactly where it was on the screen (js/app.js sets
+   data-rot). The page scrolls inside <body> while it's turned. */
+html[data-rot] { --pw: 100dvh; --ph: 100vw; height: 100%; overflow: hidden; }
+html[data-rot] body {
+  position: fixed; top: 0; left: 0; width: var(--pw); height: var(--ph); min-height: 0;
+  overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  transform-origin: 0 0; background-attachment: scroll;
+}
+html[data-rot="-90"] body { transform: translateY(100dvh) rotate(-90deg); --safe-top: env(safe-area-inset-left, 0px); --safe-bottom: env(safe-area-inset-right, 0px); }
+html[data-rot="90"] body { transform: translateX(100vw) rotate(90deg); --safe-top: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-left, 0px); }
