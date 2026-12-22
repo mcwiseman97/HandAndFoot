@@ -14,7 +14,7 @@ const RESERVED = ['michael'];
 const emailFor = (profileId) => `${profileId}@players.example.com`;
 const passwordFor = (profileId, pin) => `hf-${pin}-${profileId}`;
 
-export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true, notifyUrl = '', appCheckSiteKey = '' } = {}) {
+export async function createFirebaseBackend(config, vapidKey, { pushEnabled = true, notifyUrl = '', notifyIosUrl = '', appCheckSiteKey = '' } = {}) {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
@@ -41,23 +41,33 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
   }
   const { doc, collection, query, where, onSnapshot, runTransaction, setDoc, getDoc, deleteDoc, writeBatch, arrayUnion, arrayRemove } = F;
 
-  // Tell the notification worker something happened in a game. It works out who to tell
-  // and makes sure each moment is only announced once, so it's fine to call often.
+  // Tell the notification workers (web and iPhone) something happened in a game. They work
+  // out who to tell and make sure each moment is only announced once, so it's fine to call
+  // often. Both are told at once, with one retry if the network hiccups.
   let pingTimer = null;
   function pingNotify(gameId) {
-    if (!notifyUrl || !auth.currentUser) return;
+    const urls = [notifyUrl, notifyIosUrl].filter(Boolean);
+    if (!urls.length || !auth.currentUser) return;
     clearTimeout(pingTimer);
     pingTimer = setTimeout(async () => {
-      try {
-        const token = await auth.currentUser.getIdToken();
-        await fetch(`${notifyUrl.replace(/\/$/, '')}/notify`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ gameId }),
-          keepalive: true,
-        });
-      } catch (e) { console.warn('notify', e); }
-    }, 600);
+      let token;
+      try { token = await auth.currentUser.getIdToken(); } catch (e) { console.warn('notify', e); return; }
+      const send = async (url, tries = 2) => {
+        try {
+          const res = await fetch(`${url.replace(/\/$/, '')}/notify`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ gameId }),
+            keepalive: true,
+          });
+          if (res.status >= 500 && tries > 1) throw new Error(`notify ${res.status}`);
+        } catch (e) {
+          if (tries > 1) { await new Promise((r) => setTimeout(r, 1000)); return send(url, tries - 1); }
+          console.warn('notify', e);
+        }
+      };
+      await Promise.all(urls.map((u) => send(u)));
+    }, 400);
   }
 
   let profile = null; // { uid, profileId, name }

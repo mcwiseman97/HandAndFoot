@@ -17,6 +17,9 @@ export const vapidKey = 'BBHurIl8fg3clir54wE8wwmV6JyObyaxM02VnuBMC7jGiUo1LmASYGw
 // Paste its address here after `npx wrangler deploy`; leave it empty to keep alerts off.
 export const notifyUrl = 'https://handandfoot-notify.mcwiseman97-apps.workers.dev';
 export const pushEnabled = Boolean(notifyUrl);
+// The iPhone app's notification worker (notify-worker-ios in the iOS project). Pinging it after
+// every move made here lets iPhone players hear about it straight away.
+export const notifyIosUrl = 'https://handandfoot-notify-ios.mcwiseman97-apps.workers.dev';
 
 // Firebase App Check (optional, recommended): a reCAPTCHA Enterprise site key from the Firebase
 // console (App Check → Apps → your web app). Leave empty to keep App Check off.

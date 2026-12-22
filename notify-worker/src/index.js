@@ -141,8 +141,10 @@ export function eventFor(g, callerUid) {
   return null;
 }
 
-// Someone with the app on screen in the last minute sees the change already.
-export const ON_SCREEN_MS = 60 * 1000;
+// Someone whose app was on screen in the last 25 seconds sees the change already (the web app
+// checks in every 15 seconds while it's open, and says so when it's closed). A browser has to
+// show every push it receives, so on-screen players are skipped here rather than on the phone.
+export const ON_SCREEN_MS = 25 * 1000;
 
 async function sendTo(env, uid, g, gameId, ev, now = Date.now()) {
   const tokens = ((await getDoc(env, `pushTokens/${uid}`)) || {}).tokens || [];
@@ -189,7 +191,7 @@ async function deliver(env, gameId, g, ev) {
     update: { name: docName(env, `notify/${gameId}`), fields: { key: { stringValue: ev.key }, at: { integerValue: String(Date.now()) } } },
   }]);
   let sent = 0;
-  for (const to of ev.to) sent += await sendTo(env, to, g, gameId, ev).catch(() => 0);
+  sent += (await Promise.all(ev.to.map((to) => sendTo(env, to, g, gameId, ev).catch(() => 0)))).reduce((a, b) => a + b, 0);
   return { sent };
 }
 

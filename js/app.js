@@ -241,7 +241,7 @@ async function boot() {
   try {
     if (configured) {
       const { createFirebaseBackend } = await import('./backend-firebase.js');
-      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled, notifyUrl: CONFIG.notifyUrl || '', appCheckSiteKey });
+      S.backend = await createFirebaseBackend(firebaseConfig, pushEnabled ? vapidKey : '', { pushEnabled, notifyUrl: CONFIG.notifyUrl || '', notifyIosUrl: CONFIG.notifyIosUrl || '', appCheckSiteKey });
     } else {
       S.backend = createDemoBackend();
     }
@@ -298,7 +298,7 @@ async function boot() {
   document.addEventListener('input', onInput);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBadge(); presence(); });
   window.addEventListener('pagehide', () => presence(false));
-  setInterval(() => { if (!document.hidden) presence(); }, 40000);
+  setInterval(() => { if (!document.hidden) presence(); }, 15000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;
