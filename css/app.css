@@ -917,3 +917,7 @@ html[data-rot] body {
 }
 html[data-rot="-90"] body { transform: translateY(100dvh) rotate(-90deg); --safe-top: env(safe-area-inset-left, 0px); --safe-bottom: env(safe-area-inset-right, 0px); }
 html[data-rot="90"] body { transform: translateX(100vw) rotate(90deg); --safe-top: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-left, 0px); }
+
+/* Test notification results */
+.push-test { margin: 4px 0 12px; padding-left: 18px; }
+.push-test li { margin: 6px 0; line-height: 1.4; }

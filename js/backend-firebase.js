@@ -317,6 +317,45 @@ export async function createFirebaseBackend(config, vapidKey, { pushEnabled = tr
         localStorage.setItem('hf-push-token', token);
         return 'on';
       },
+      // Browser registrations get replaced from time to time (Safari especially). Each time
+      // the app opens, ask Firebase for this device's current one and keep the saved copy in
+      // step, so notifications don't go to a registration that's no longer in use.
+      async refresh({ force = false } = {}) {
+        if (!this.supported || !auth.currentUser) return;
+        if (Notification.permission !== 'granted' || !localStorage.getItem('hf-push-token')) return;
+        const last = Number(localStorage.getItem('hf-push-checked') || 0);
+        if (!force && Date.now() - last < 30 * 60 * 1000) return;
+        localStorage.setItem('hf-push-checked', String(Date.now()));
+        try {
+          const M = await import(`${SDK}/firebase-messaging.js`);
+          const reg = await navigator.serviceWorker.ready;
+          const token = await M.getToken(M.getMessaging(app), { vapidKey, serviceWorkerRegistration: reg });
+          if (!token) return;
+          const old = localStorage.getItem('hf-push-token');
+          const ref = doc(db, 'pushTokens', auth.currentUser.uid);
+          await setDoc(ref, { tokens: arrayUnion(token), updatedAt: Date.now() }, { merge: true });
+          if (old && old !== token) await setDoc(ref, { tokens: arrayRemove(old) }, { merge: true });
+          localStorage.setItem('hf-push-token', token);
+        } catch (e) { console.warn('push refresh', e); }
+      },
+      // Ask both notification services to send a test to this account's own devices, right
+      // now. Each answers with how many devices it tried and what Firebase said.
+      async test() {
+        if (!auth.currentUser) throw new FriendlyError('Sign in first.');
+        await this.refresh({ force: true });
+        const token = await auth.currentUser.getIdToken();
+        const ask = async (url) => {
+          if (!url) return null;
+          try {
+            const res = await fetch(`${url.replace(/\/$/, '')}/test`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+            if (res.status === 404) return { error: 'This notification service hasn’t been updated yet.' };
+            if (!res.ok) return { error: `The notification service answered ${res.status}.` };
+            return await res.json();
+          } catch { return { error: 'Couldn’t reach the notification service.' }; }
+        };
+        const [web, ios] = await Promise.all([ask(notifyUrl), ask(notifyIosUrl)]);
+        return { web, ios };
+      },
       async disable() {
         const token = localStorage.getItem('hf-push-token');
         if (token && auth.currentUser) {

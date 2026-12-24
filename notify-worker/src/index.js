@@ -146,6 +146,69 @@ export function eventFor(g, callerUid) {
 // show every push it receives, so on-screen players are skipped here rather than on the phone.
 export const ON_SCREEN_MS = 25 * 1000;
 
+// ---------- sending, with a record of what Firebase said ----------
+// Firebase's answer to a failed send, in a few words (e.g. "404 UNREGISTERED").
+export function fcmError(status, text) {
+  let code = '';
+  try {
+    const e = JSON.parse(text).error || {};
+    code = ((e.details || []).find((d) => d.errorCode) || {}).errorCode || e.status || '';
+  } catch { /* not JSON */ }
+  return `${status}${code ? ` ${code}` : ''}`;
+}
+
+// Send one message to each of a player's tokens in `field`. Tokens Firebase says are gone
+// are removed, and the outcome is saved on pushTokens/{uid} as `record`, so a problem
+// (an expired registration, a missing key) shows up in the database instead of vanishing.
+export async function pushTo(env, uid, tokens, field, record, makeMessage) {
+  const out = { sent: 0, failed: 0, errors: [] };
+  const dead = [];
+  for (const token of tokens) {
+    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${env.PROJECT_ID}/messages:send`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${await accessToken(env)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ message: makeMessage(token) }),
+    });
+    if (res.ok) { out.sent++; continue; }
+    const text = await res.text();
+    out.failed++;
+    out.errors.push(fcmError(res.status, text));
+    if (res.status === 404 || /UNREGISTERED|registration-token-not-registered|INVALID_ARGUMENT/.test(text)) dead.push(token);
+  }
+  if (out.errors.length) console.warn('push', uid, field, out.errors.join(', '));
+  const writes = [{
+    update: {
+      name: docName(env, `pushTokens/${uid}`),
+      fields: {
+        [record]: {
+          mapValue: {
+            fields: {
+              at: { integerValue: String(Date.now()) },
+              sent: { integerValue: String(out.sent) },
+              failed: { integerValue: String(out.failed) },
+              error: { stringValue: out.errors.join(', ') },
+            },
+          },
+        },
+      },
+    },
+    updateMask: { fieldPaths: [record] },
+    currentDocument: { exists: true },
+  }];
+  if (dead.length) {
+    writes.push({
+      transform: {
+        document: docName(env, `pushTokens/${uid}`),
+        fieldTransforms: [{ fieldPath: field, removeAllFromArray: { values: dead.map((t) => ({ stringValue: t })) } }],
+      },
+    });
+  }
+  await commit(env, writes).catch((e) => console.warn('record', e));
+  return out;
+}
+
+const webMessage = (token, data) => ({ token, data, webpush: { headers: { Urgency: 'high', TTL: '86400' } } });
+
 async function sendTo(env, uid, g, gameId, ev, now = Date.now()) {
   const tokens = ((await getDoc(env, `pushTokens/${uid}`)) || {}).tokens || [];
   if (!tokens.length) return 0;
@@ -153,33 +216,18 @@ async function sendTo(env, uid, g, gameId, ev, now = Date.now()) {
   if (now - seen < ON_SCREEN_MS) return 0;
   const base = String(env.APP_URL || '').replace(/\/?$/, '/');
   const others = g.players.filter((u) => u !== uid).map((u) => first(g.names[u])).join(', ');
-  const dead = [];
-  let sent = 0;
-  for (const token of tokens) {
-    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${env.PROJECT_ID}/messages:send`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${await accessToken(env)}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        message: {
-          token,
-          data: { title: ev.title, body: `${ev.body} · with ${others}`, url: `${base}#/g/${gameId}`, tag: `game-${gameId}` },
-          webpush: { headers: { Urgency: 'high', TTL: '86400' } },
-        },
-      }),
-    });
-    if (res.ok) { sent++; continue; }
-    const text = await res.text();
-    if (res.status === 404 || /UNREGISTERED|registration-token-not-registered|INVALID_ARGUMENT/.test(text)) dead.push(token);
-  }
-  if (dead.length) {
-    await commit(env, [{
-      transform: {
-        document: docName(env, `pushTokens/${uid}`),
-        fieldTransforms: [{ fieldPath: 'tokens', removeAllFromArray: { values: dead.map((t) => ({ stringValue: t })) } }],
-      },
-    }]).catch(() => {});
-  }
-  return sent;
+  const data = { title: ev.title, body: `${ev.body} · with ${others}`, url: `${base}#/g/${gameId}`, tag: `game-${gameId}` };
+  return (await pushTo(env, uid, tokens, 'tokens', 'lastWeb', (token) => webMessage(token, data))).sent;
+}
+
+// A test notification to the caller's own browsers, sent straight away (even if the app is
+// open), so anyone can check their alerts work. Returns what Firebase said for each.
+export async function sendTest(env, uid) {
+  const tokens = ((await getDoc(env, `pushTokens/${uid}`)) || {}).tokens || [];
+  if (!tokens.length) return { devices: 0, sent: 0, failed: 0, errors: [] };
+  const base = String(env.APP_URL || '').replace(/\/?$/, '/');
+  const data = { title: 'Test notification', body: 'Turn alerts are working on this device.', url: base, tag: 'hf-test' };
+  return { devices: tokens.length, ...(await pushTo(env, uid, tokens, 'tokens', 'lastWeb', (token) => webMessage(token, data))) };
 }
 
 // Send an event's notifications, once per moment (shared by the app's ping and the cron).
@@ -240,7 +288,7 @@ export async function handle(req, env) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: h });
   const url = new URL(req.url);
   if (req.method === 'GET' && url.pathname === '/') return json({ ok: true, service: 'hand-and-foot-notify' }, 200, h);
-  if (req.method !== 'POST' || url.pathname !== '/notify') return json({ error: 'not found' }, 404, h);
+  if (req.method !== 'POST' || (url.pathname !== '/notify' && url.pathname !== '/test')) return json({ error: 'not found' }, 404, h);
 
   let uid;
   try {
@@ -248,6 +296,7 @@ export async function handle(req, env) {
   } catch {
     return json({ error: 'sign in again' }, 401, h);
   }
+  if (url.pathname === '/test') return json(await sendTest(env, uid), 200, h);
   let gameId;
   try { gameId = String((await req.json()).gameId || ''); } catch { gameId = ''; }
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(gameId)) return json({ error: 'bad game' }, 400, h);

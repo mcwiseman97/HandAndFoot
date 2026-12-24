@@ -272,7 +272,7 @@ async function boot() {
       if (unsubPractice) unsubPractice();
       S.games = []; S.remoteGames = []; S.practiceGames = []; S.gamesLoaded = false;
       S.isAdmin = false;
-      if (user) setTimeout(() => presence(), 0);
+      if (user) setTimeout(() => { presence(); if (S.backend.push && S.backend.push.refresh) S.backend.push.refresh({ force: true }); }, 0);
       if (user && S.backend.checkAdmin) {
         const uid0 = user.uid;
         S.backend.checkAdmin(uid0).then((ok) => { if (S.user && S.user.uid === uid0 && ok) { S.isAdmin = true; render(); } });
@@ -296,9 +296,14 @@ async function boot() {
   document.addEventListener('click', onClick);
   document.addEventListener('keydown', onKey);
   document.addEventListener('input', onInput);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBadge(); presence(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { updateBadge(); if (S.user && S.backend && S.backend.push) S.backend.push.refresh(); }
+    presence();
+  });
+  window.addEventListener('focus', () => presence());
+  window.addEventListener('blur', () => presence(false));
   window.addEventListener('pagehide', () => presence(false));
-  setInterval(() => { if (!document.hidden) presence(); }, 15000);
+  setInterval(() => { if (inUse()) presence(); }, 15000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;
@@ -344,8 +349,11 @@ async function getLatestVersion() {
   location.replace(url.toString());
 }
 
-// Tell the server whether the app is on screen (see setPresence in the Firebase backend).
-function presence(visible = !document.hidden) {
+// Tell the server whether the app is on screen and in use (see setPresence in the Firebase
+// backend). A tab left open behind other windows doesn't count, so its player still gets
+// notifications; on a phone, "in use" and "on screen" are the same thing.
+const inUse = () => !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+function presence(visible = inUse()) {
   if (S.user && S.backend && S.backend.setPresence) S.backend.setPresence(visible);
 }
 
@@ -1678,6 +1686,7 @@ function sheetLayer(sh) {
   else if (sh.type === 'meld') inner = meldSheet(sh);
   else if (sh.type === 'ios') inner = iosSheet();
   else if (sh.type === 'confirm') inner = confirmSheet(sh);
+  else if (sh.type === 'pushTest') inner = pushTestSheet(sh);
   else if (sh.type === 'sameRank') inner = sameRankSheet(sh);
   else if (sh.type === 'pickupConfirm') inner = pickupConfirmSheet(sh);
   else if (sh.type === 'rules') inner = rulesSheet();
@@ -1745,7 +1754,7 @@ function menuSheet() {
   const pushLine = isDemo() || p.disabled
     ? ''
     : S.pushStatus === 'on'
-      ? '<button class="menu-item" data-act="disablePush">🔔 Turn alerts are on<small>Tap to turn them off on this device</small></button>'
+      ? '<button class="menu-item" data-act="disablePush">🔔 Turn alerts are on<small>Tap to turn them off on this device</small></button><button class="menu-item" data-act="testPush">📨 Send a test notification<small>Checks alerts on your devices</small></button>'
       : `<button class="menu-item" data-act="enablePush" ${p.supported ? '' : 'disabled'}>🔔 Turn on turn alerts${p.supported ? '' : `<small>${esc(p.reason)}</small>`}</button>`;
   return `
     <div class="sheet-grab"></div>
@@ -2183,6 +2192,31 @@ function sameRankSheet(sh) {
     <button class="btn ghost wide" data-act="closeSheet">Cancel</button>`;
 }
 
+// What the test notification found, one line per kind of device.
+function pushTestSheet(sh) {
+  const r = sh.result;
+  const line = (label, x, none) => {
+    if (!x) return '';
+    if (x.error) return `<li><strong>${label}:</strong> ${esc(x.error)}</li>`;
+    if (!x.devices) return none ? `<li><strong>${label}:</strong> ${esc(none)}</li>` : '';
+    if (x.sent && !x.failed) return `<li><strong>${label}:</strong> sent to ${x.sent} ${x.sent === 1 ? 'device' : 'devices'}. It should arrive within a few seconds.</li>`;
+    const why = (x.help && x.help.length ? x.help : x.errors || []).filter(Boolean);
+    return `<li><strong>${label}:</strong> ${x.sent ? `sent to ${x.sent}, ` : ''}${x.failed} didn’t go through${why.length ? `: ${esc([...new Set(why)].map((w) => w.replace(/\.$/, '')).join('; '))}` : ''}.</li>`;
+  };
+  let body;
+  if (!r) body = '<p class="muted">Sending…</p>';
+  else if (r.failed && typeof r.failed === 'string') body = `<p class="muted">${esc(r.failed)}</p>`;
+  else {
+    body = `<ul class="push-test">${line('This browser', r.web, 'not registered. Turn alerts off and on again here.')}${line('iPhone app', r.ios, '')}</ul>
+      <p class="muted sm">If nothing arrives, check your phone’s Settings → Notifications → Hand & Foot, and that Focus or Do Not Disturb isn’t on.</p>`;
+  }
+  return `
+    <div class="sheet-grab"></div>
+    <h2>Test notification</h2>
+    ${body}
+    <button class="btn wide" data-act="closeSheet">Done</button>`;
+}
+
 function confirmSheet(sh) {
   return `
     <div class="sheet-grab"></div>
@@ -2244,6 +2278,14 @@ async function onClick(e) {
     case 'resetDemo':
       S.sheet = { type: 'confirm', title: 'Reset demo data?', body: 'This deletes every demo player and game on this device.', yes: 'Reset', danger: true, then: 'resetDemo' };
       render(); break;
+    case 'testPush': {
+      S.sheet = { type: 'pushTest', result: null };
+      render();
+      const sh = S.sheet;
+      try { sh.result = await S.backend.push.test(); } catch (err) { sh.result = { failed: friendly(err) }; }
+      if (S.sheet === sh) render();
+      break;
+    }
     case 'disablePush':
       try { S.pushStatus = await S.backend.push.disable(); toast('Turn alerts are off on this device'); } catch (err) { toast(friendly(err), 'error'); }
       S.sheet = null; refreshPush(); break;

@@ -6,6 +6,10 @@ compatibility_date = "2024-11-01"
 [triggers]
 crons = ["* * * * *"]
 
+# Keep logs in the Cloudflare dashboard (Workers → handandfoot-notify → Logs).
+[observability]
+enabled = true
+
 [vars]
 PROJECT_ID = "handandfoot-d76f4"
 APP_URL = "https://mcwiseman97.github.io/HandAndFoot/"

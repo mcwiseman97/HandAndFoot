@@ -64,7 +64,15 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
     if (url.includes('documents:commit')) {
       const body = JSON.parse(opts.body);
       commits.push(body);
-      for (const w of body.writes) if (w.update) db[w.update.name.split('/documents/')[1]] = { key: w.update.fields.key.stringValue };
+      for (const w of body.writes) {
+        if (!w.update) continue;
+        const path = w.update.name.split('/documents/')[1];
+        if (w.updateMask) {
+          // A partial update (the send record on pushTokens/{uid}).
+          db[path] = { ...(db[path] || {}) };
+          for (const f of w.updateMask.fieldPaths) db[path][f] = Object.fromEntries(Object.entries(w.update.fields[f].mapValue.fields).map(([k, v]) => [k, v.stringValue ?? Number(v.integerValue)]));
+        } else db[path] = { key: w.update.fields.key.stringValue };
+      }
       return new Response('{}');
     }
     if (url.includes('firestore.googleapis.com')) {
@@ -75,7 +83,7 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
     }
     if (url.includes('fcm.googleapis.com')) {
       const m = JSON.parse(opts.body).message;
-      if (m.token === 'dead-token') return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }), { status: 404 });
+      if (m.token === 'dead-token' || m.token === 'gone-token') return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }), { status: 404 });
       sent.push(m);
       return new Response('{}');
     }
@@ -132,6 +140,24 @@ test('worker: verifies sign-in, notifies the right player once, drops dead token
   db['games/g1'].lastTurn = { seat: 0, lines: ['drew 2 cards', 'added 1 to the 9s', 'discarded 7♠'] };
   db['presence/u1'] = { visibleAt: Date.now() - 90000 };
   assert.equal(await sweep(env), 1);
+  // Every send leaves a record of what Firebase said.
+  assert.equal(db['pushTokens/u1'].lastWeb.sent, 1);
+  // A test notification goes to the caller's own browsers, even with the app open, and
+  // reports what Firebase said for each one.
+  db['pushTokens/u1'].tokens = ['good-token', 'gone-token'];
+  db['presence/u1'] = { visibleAt: Date.now() };
+  const nSent = sent.length;
+  r = await handle(new Request('https://w.example/test', { method: 'POST', headers: { authorization: `Bearer ${await idToken('u1')}`, origin: 'https://example.github.io' } }), env);
+  const t = await r.json();
+  assert.equal(t.devices, 2);
+  assert.equal(t.sent, 1);
+  assert.equal(t.failed, 1);
+  assert.match(t.errors[0], /^404 UNREGISTERED/);
+  assert.equal(sent.at(-1).data.title, 'Test notification');
+  assert.equal(sent.length, nSent + 1);
+  assert.equal(db['pushTokens/u1'].lastWeb.failed, 1);
+  r = await handle(new Request('https://w.example/test', { method: 'POST', headers: { authorization: 'Bearer nope' } }), env);
+  assert.equal(r.status, 401);
   // CORS preflight.
   r = await handle(new Request('https://w.example/notify', { method: 'OPTIONS', headers: { origin: 'https://example.github.io' } }), env);
   assert.equal(r.status, 204);
